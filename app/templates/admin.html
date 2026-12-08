@@ -537,7 +537,7 @@
                     </div>
                   </div>
 
-                  <form method="post" data-preserve-scroll-form data-scroll-target="default-items" data-default-item-detail-form class="grid gap-3">
+                  <form method="post" enctype="multipart/form-data" data-preserve-scroll-form data-scroll-target="default-items" data-default-item-detail-form class="grid gap-3">
                     <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
                     <input type="text" name="name" data-default-item-field="name" required class="rounded-2xl border border-slate-200 bg-white px-4 py-3 text-sm text-slate-900 outline-none transition focus:border-slate-400 focus:ring-4 focus:ring-slate-100" />
                     <div class="grid gap-3 sm:grid-cols-2">
@@ -559,6 +559,11 @@
                       <option value="{{ store.id }}">{{ store.name }}</option>
                       {% endfor %}
                     </select>
+                    <label class="grid gap-1 text-sm font-medium text-slate-700">
+                      Add or replace photo
+                      <input type="file" name="photo" data-testid="default-item-desktop-photo" accept="image/jpeg,image/png,image/webp" class="w-full text-sm" />
+                      <span class="text-xs font-normal text-slate-500">JPG, PNG, or WebP; under 5 MB. Save the item to upload.</span>
+                    </label>
                     <div class="grid gap-2 sm:grid-cols-2">
                       <button type="submit" class="rounded-2xl bg-slate-950 px-4 py-3 text-sm font-semibold uppercase tracking-[0.2em] text-white transition hover:bg-slate-800">Save Item</button>
                       <button type="button" data-default-item-single-delete class="rounded-2xl border border-rose-300 bg-rose-50 px-4 py-3 text-sm font-semibold uppercase tracking-[0.2em] text-rose-700 transition hover:border-rose-400">Delete Item</button>
@@ -575,7 +580,7 @@
 
           <div data-default-item-mobile-shell class="pointer-events-none fixed inset-0 z-50 hidden lg:hidden">
             <div data-default-item-mobile-backdrop class="absolute inset-0 bg-slate-950/55"></div>
-            <div class="pointer-events-auto absolute inset-x-0 bottom-0 rounded-t-[2rem] bg-white p-5 shadow-[0_-24px_60px_-24px_rgba(15,23,42,0.55)]">
+            <div class="pointer-events-auto absolute inset-x-0 bottom-0 max-h-[85dvh] overflow-y-auto rounded-t-[2rem] bg-white p-5 shadow-[0_-24px_60px_-24px_rgba(15,23,42,0.55)]">
               <div class="mx-auto mb-4 h-1.5 w-14 rounded-full bg-slate-200"></div>
               <div data-testid="default-item-mobile-panel" data-default-item-mobile-panel>
                 <div data-default-item-mobile-empty class="rounded-2xl border border-dashed border-slate-300 bg-slate-50 px-4 py-5 text-sm text-slate-500">Select an item to edit it.</div>
@@ -589,7 +594,7 @@
                     <button type="button" data-default-item-mobile-close class="rounded-full border border-slate-300 bg-white px-3 py-2 text-xs font-semibold uppercase tracking-[0.2em] text-slate-700 transition hover:border-slate-400">Close</button>
                   </div>
 
-                  <form method="post" data-preserve-scroll-form data-scroll-target="default-items" data-default-item-mobile-form class="grid gap-3">
+                  <form method="post" enctype="multipart/form-data" data-preserve-scroll-form data-scroll-target="default-items" data-default-item-mobile-form class="grid gap-3">
                     <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
                     <input type="text" name="name" data-default-item-field="name" required class="rounded-2xl border border-slate-200 bg-white px-4 py-3 text-sm text-slate-900 outline-none transition focus:border-slate-400 focus:ring-4 focus:ring-slate-100" />
                     <div class="grid gap-3 sm:grid-cols-2">
@@ -611,6 +616,11 @@
                       <option value="{{ store.id }}">{{ store.name }}</option>
                       {% endfor %}
                     </select>
+                    <label class="grid gap-1 text-sm font-medium text-slate-700">
+                      Add or replace photo
+                      <input type="file" name="photo" data-testid="default-item-mobile-photo" accept="image/jpeg,image/png,image/webp" class="w-full text-sm" />
+                      <span class="text-xs font-normal text-slate-500">JPG, PNG, or WebP; under 5 MB. Save the item to upload.</span>
+                    </label>
                     <div class="grid gap-2 sm:grid-cols-2">
                       <button type="submit" class="rounded-2xl bg-slate-950 px-4 py-3 text-sm font-semibold uppercase tracking-[0.2em] text-white transition hover:bg-slate-800">Save Item</button>
                       <button type="button" data-default-item-mobile-delete class="rounded-2xl border border-rose-300 bg-rose-50 px-4 py-3 text-sm font-semibold uppercase tracking-[0.2em] text-rose-700 transition hover:border-rose-400">Delete Item</button>
@@ -1521,7 +1531,12 @@
           return;
         }
 
-        form.action = buildAction(updateActionTemplate, item.id);
+        const action = buildAction(updateActionTemplate, item.id);
+        if (form.getAttribute('action') !== action) {
+          const photo = form.querySelector('input[name="photo"]');
+          if (photo) photo.value = '';
+        }
+        form.action = action;
         const fieldMap = {
           name: item.name,
           quantity: item.quantity,

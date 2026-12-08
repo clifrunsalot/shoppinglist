@@ -1,3 +1,5 @@
+import base64
+
 import pytest
 
 from app.db import db
@@ -416,6 +418,41 @@ def test_admin_default_items_open_mobile_editor(browser_page, live_server, seede
     expect(mobile_panel.get_by_text('Bananas')).to_be_visible()
     expect(mobile_panel.locator('input[name="name"]')).to_have_value('Bananas')
     expect(mobile_panel.locator('input[name="quantity"]')).to_have_value('2.0')
+
+
+@pytest.mark.parametrize(('width', 'panel_name', 'photo_name'), [
+    (390, 'default-item-mobile-panel', 'default-item-mobile-photo'),
+    (1200, 'default-item-detail-panel', 'default-item-desktop-photo'),
+])
+def test_admin_can_choose_default_photo_from_library(
+    browser_page, live_server, seeded_admin_default_item_browser_data, app,
+    width, panel_name, photo_name,
+):
+    expect = pytest.importorskip('playwright.sync_api').expect
+    page = browser_page
+    page.set_viewport_size({'width': width, 'height': 844})
+    admin = seeded_admin_default_item_browser_data['admin']
+    item_id = seeded_admin_default_item_browser_data['item_id']
+    login(page, live_server, admin['email'], admin['password'])
+    page.goto(f'{live_server}/admin#default-items', wait_until='domcontentloaded')
+    page.get_by_test_id(f'default-item-open-{item_id}').click()
+    panel = page.get_by_test_id(panel_name)
+    picker = panel.get_by_test_id(photo_name)
+    expect(picker).to_have_attribute('accept', 'image/jpeg,image/png,image/webp')
+    assert picker.get_attribute('capture') is None
+    image = base64.b64decode(
+        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aE1sAAAAASUVORK5CYII='
+    )
+    picker.set_input_files({'name': 'album.png', 'mimeType': 'image/png', 'buffer': image})
+    panel.get_by_role('button', name='Save Item').click()
+    expect(page.get_by_text('Default item updated.')).to_be_visible()
+    thumbnail = page.get_by_test_id(f'default-item-open-{item_id}').locator('img')
+    expect(thumbnail).to_be_visible()
+    assert thumbnail.evaluate('(img) => img.complete && img.naturalWidth > 0')
+    with app.app_context():
+        photo_url = db.session.get(DefaultItemTemplate, item_id).photo_url
+        assert photo_url.startswith('/api/photos/')
+    assert page.request.get(f'{live_server}{photo_url}').body() == image
 
 
 def test_admin_default_items_use_desktop_panel_on_laptop_width(browser_page, live_server, seeded_admin_default_item_browser_data):

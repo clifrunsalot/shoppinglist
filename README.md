@@ -128,6 +128,8 @@ Administration and defaults
   items from defaults. Existing personal photos are not overwritten on import. Removing or
   replacing the original item's photo does not remove the saved default photo.
   Adding an existing default again can fill its missing photo, but never replaces an existing default photo.
+- In the admin dashboard, open a default item, choose a photo from the device, and select
+  **Save Item** to add or replace the default photo. This does not overwrite existing item photos.
 - New photos are stored in the database and included in full database backups. Replaced and deleted photo records are retained, so database storage and backups can grow.
 - Downgrading the photo migration drops the photo table and permanently removes its contents; restore from a full backup if necessary.
 - Older photos may still be files under `app/static/uploads/items`. After upgrading the database, back up both the database and that directory, then run `flask import-legacy-photos` on a host where those files exist. The command keeps files, updates shared references, and reports missing files; restore missing files from backup and rerun it, or re-upload them. Render's ephemeral filesystem may already have lost older files.

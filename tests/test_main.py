@@ -1742,6 +1742,74 @@ def test_admin_update_default_store_propagates_name_to_existing_user_stores(admi
         assert copied_store.name == 'Alpha Market'
 
 
+def test_admin_can_upload_and_replace_default_photo_without_overwriting_item_photos(
+    admin_client, auth_client, auth_user, app,
+):
+    with app.app_context():
+        template = DefaultItemTemplate(name='Admin photo')
+        db.session.add(template)
+        db.session.flush()
+        item = Item(name='Admin photo', user_id=auth_user['id'],
+                    template_item_id=template.id, photo_url='/static/personal.jpg')
+        db.session.add(item)
+        db.session.commit()
+        template_id, item_id = template.id, item.id
+    url = f'/admin/default-items/{template_id}/update'
+    denied = auth_client.post(
+        url, data={'name': 'Admin photo', 'photo': (io.BytesIO(b'not-allowed'), 'photo.jpg')},
+        content_type='multipart/form-data',
+    )
+    assert denied.status_code == 302
+    with app.app_context():
+        assert db.session.get(DefaultItemTemplate, template_id).photo_url is None
+    response = admin_client.post(
+        url, data={'name': 'Admin photo', 'quantity': '1',
+                   'photo': (io.BytesIO(b'photo-one'), 'photo.jpg')},
+        content_type='multipart/form-data',
+    )
+    assert response.status_code == 302
+    with app.app_context():
+        photo_url = db.session.get(DefaultItemTemplate, template_id).photo_url
+        assert db.session.get(Item, item_id).photo_url == '/static/personal.jpg'
+    assert admin_client.get(photo_url).data == b'photo-one'
+    created = admin_client.post('/api/items', json={'name': 'Admin photo', 'template_item_id': template_id})
+    assert created.status_code == 201
+    assert created.get_json()['photo_url'] == photo_url
+    response = admin_client.post(
+        url, data={'name': 'Changed name', 'quantity': '1',
+                   'photo': (io.BytesIO(b'bad'), 'photo.txt')},
+        content_type='multipart/form-data', follow_redirects=True,
+    )
+    assert b'Photo must be a jpg, png, or webp image.' in response.data
+    with app.app_context():
+        template = db.session.get(DefaultItemTemplate, template_id)
+        assert (template.name, template.photo_url) == ('Admin photo', photo_url)
+    response = admin_client.post(
+        url, data={'name': 'Admin photo', 'quantity': '1',
+                   'photo': (io.BytesIO(b'x' * (5 * 1024 * 1024)), 'large.jpg')},
+        content_type='multipart/form-data', follow_redirects=True,
+    )
+    assert b'Photo upload is too large.' in response.data
+    with app.app_context():
+        assert db.session.get(DefaultItemTemplate, template_id).photo_url == photo_url
+    response = admin_client.post(
+        url, data={'name': 'Admin photo', 'quantity': '1',
+                   'photo': (io.BytesIO(b'photo-two'), 'photo.png')},
+        content_type='multipart/form-data',
+    )
+    assert response.status_code == 302
+    with app.app_context():
+        replacement_url = db.session.get(DefaultItemTemplate, template_id).photo_url
+        assert replacement_url != photo_url
+        assert db.session.get(Item, item_id).photo_url == '/static/personal.jpg'
+        assert db.session.get(Item, created.get_json()['id']).photo_url == photo_url
+    assert admin_client.get(replacement_url).data == b'photo-two'
+    response = admin_client.post(url, data={'name': 'Admin photo', 'quantity': '2'})
+    assert response.status_code == 302
+    with app.app_context():
+        assert db.session.get(DefaultItemTemplate, template_id).photo_url == replacement_url
+
+
 def test_admin_create_default_item_merges_into_existing_user_accounts(admin_client, create_user, app):
     regular_user = create_user('default-item-owner@example.com')
 

@@ -372,6 +372,9 @@ def create_app(config_overrides=None):
     def handle_request_entity_too_large(error):
         if request.path.startswith('/api/'):
             return error_response('photo is too large; maximum size is 5 MB', 413)
+        if request.path.startswith('/admin/default-items/') and request.path.endswith('/update'):
+            flash('Photo upload is too large. Choose an image smaller than 5 MB.', 'error')
+            return redirect(admin_default_items_anchor())
         return error
 
     # Rate limiting: disabled during automated tests to keep the suite fast
@@ -855,6 +858,24 @@ def create_app(config_overrides=None):
             'photo_url': item.photo_url,
             'created_at': item.created_at.isoformat() if item.created_at else None,
         }
+
+    def create_uploaded_photo(uploaded_file):
+        if uploaded_file is None or uploaded_file.filename == '':
+            return None, error_response('photo is required', 400)
+        extension = os.path.splitext(uploaded_file.filename or '')[1].lower()
+        content_types = {'.jpg': 'image/jpeg', '.jpeg': 'image/jpeg',
+                         '.png': 'image/png', '.webp': 'image/webp'}
+        if extension not in content_types:
+            return None, error_response('photo must be a jpg, png, or webp image', 400)
+        if uploaded_file.content_length and uploaded_file.content_length > MAX_REQUEST_BYTES:
+            return None, error_response('photo must be smaller than 5 MB', 400)
+        content = uploaded_file.read(MAX_REQUEST_BYTES + 1)
+        if not content or len(content) > MAX_REQUEST_BYTES:
+            return None, error_response('photo must be nonempty and smaller than 5 MB', 400)
+        photo = ItemPhoto(content=content, content_type=content_types[extension])
+        db.session.add(photo)
+        db.session.flush()
+        return photo, None
 
     def serialize_store(store):
         return {
@@ -1596,14 +1617,24 @@ def create_app(config_overrides=None):
                 flash('Choose a valid default store.', 'error')
                 return redirect(admin_default_items_anchor())
 
-        previous = {'name': item.name, 'quantity': item.quantity, 'unit': item.unit, 'category': item.category, 'sort_order': item.sort_order, 'store_template_id': item.store_template_id}
+        uploaded_file = request.files.get('photo')
+        photo = None
+        if uploaded_file and uploaded_file.filename:
+            photo, photo_error = create_uploaded_photo(uploaded_file)
+            if photo_error:
+                flash(f"{error_message(photo_error).capitalize()}.", 'error')
+                return redirect(admin_default_items_anchor())
+
+        previous = {'name': item.name, 'quantity': item.quantity, 'unit': item.unit, 'category': item.category, 'sort_order': item.sort_order, 'store_template_id': item.store_template_id, 'photo_url': item.photo_url}
         item.name = name
         item.quantity = quantity
         item.unit = unit
         item.category = category
         item.sort_order = sort_order
         item.store_template_id = store_template_id
-        record_audit('default_item.updated', 'default_item', f'Updated default item {name}.', actor=current_user, target_id=item.id, details={'before': previous, 'after': {'name': name, 'quantity': quantity, 'unit': unit, 'category': category, 'sort_order': sort_order, 'store_template_id': store_template_id}})
+        if photo:
+            item.photo_url = url_for('api_photo_get', photo_id=photo.id)
+        record_audit('default_item.updated', 'default_item', f'Updated default item {name}.', actor=current_user, target_id=item.id, details={'before': previous, 'after': {'name': name, 'quantity': quantity, 'unit': unit, 'category': category, 'sort_order': sort_order, 'store_template_id': store_template_id, 'photo_url': item.photo_url}})
         db.session.commit()
         flash('Default item updated.', 'success')
         return redirect(admin_default_items_anchor())
@@ -1957,26 +1988,9 @@ def create_app(config_overrides=None):
         ):
             return jsonify({'error': 'Photo changed on another device.', 'current': serialize(item)}), 409
 
-        uploaded_file = request.files.get('photo')
-        if uploaded_file is None or uploaded_file.filename == '':
-            return error_response('photo is required', 400)
-
-        filename = uploaded_file.filename or ''
-        extension = os.path.splitext(filename)[1].lower()
-        if extension not in {'.jpg', '.jpeg', '.png', '.webp'}:
-            return error_response('photo must be a jpg, png, or webp image', 400)
-
-        if uploaded_file.content_length and uploaded_file.content_length > 5 * 1024 * 1024:
-            return error_response('photo must be smaller than 5 MB', 400)
-
-        content = uploaded_file.read(MAX_REQUEST_BYTES + 1)
-        if not content or len(content) > MAX_REQUEST_BYTES:
-            return error_response('photo must be nonempty and smaller than 5 MB', 400)
-        content_types = {'.jpg': 'image/jpeg', '.jpeg': 'image/jpeg',
-                         '.png': 'image/png', '.webp': 'image/webp'}
-        photo = ItemPhoto(content=content, content_type=content_types[extension])
-        db.session.add(photo)
-        db.session.flush()
+        photo, photo_error = create_uploaded_photo(request.files.get('photo'))
+        if photo_error:
+            return photo_error
         item.photo_url = url_for('api_photo_get', photo_id=photo.id)
         item.version = (item.version if item.version is not None else 1) + 1
         db.session.commit()
