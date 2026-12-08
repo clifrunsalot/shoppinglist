@@ -92,7 +92,8 @@ Offline shopping
 - While offline, item check/uncheck actions are saved locally in browser storage and shown as pending until the server confirms them.
 - Pending checks sync when the app is open and the service becomes reachable, including when the page regains focus or is reopened. iOS may suspend a closed browser app, so background sync is not guaranteed to run immediately.
 - If another device changed an item while this device was offline, the last check/uncheck action made on this device is retried against the latest item version.
-- Offline support currently covers the loaded shopping list and check/uncheck actions; other changes and features still require a connection.
+- Photos for the loaded list are saved on the device when available. Wait for photo saving to finish before going offline; the app warns if a photo could not be cached.
+- Add, replace, or remove item photos offline; changes remain on the device until synced. If another device changed the same photo, choose whether to overwrite it or keep the server photo. Other edits still require a connection.
 - Device/browser storage can be cleared or evicted. The server remains the source of truth, so do not treat an unsynced local change as backed up until the app reports sync complete.
 
 Administration and defaults
@@ -124,8 +125,10 @@ Administration and defaults
   items from defaults. Existing personal photos are not overwritten on import. Removing or
   replacing the original item's photo does not remove the saved default photo.
   Adding an existing default again can fill its missing photo, but never replaces an existing default photo.
-- Photos are local files under `app/static/uploads/items`; database backups preserve their URLs,
-  not image contents. Back up and restore that directory alongside the database.
+- New photos are stored in the database and included in full database backups. Replaced and deleted photo records are retained, so database storage and backups can grow.
+- Downgrading the photo migration drops the photo table and permanently removes its contents; restore from a full backup if necessary.
+- Older photos may still be files under `app/static/uploads/items`. After upgrading the database, back up both the database and that directory, then run `flask import-legacy-photos` on a host where those files exist. The command keeps files, updates shared references, and reports missing files; restore missing files from backup and rerun it, or re-upload them. Render's ephemeral filesystem may already have lost older files.
+- Defaults-only exports contain photo URLs, not the database photo records; retain a full database backup too.
 - Tap an item's photo icon to select an image from your device's photo library or files.
   To change an existing image, tap it and choose **Replace**. The picker does not force
   camera capture; available library/camera options depend on the device and browser.
@@ -143,6 +146,9 @@ The app is now production-ready enough for a managed platform such as Render or 
 6. Visit the service URL over HTTPS and sign in.
 
 The Docker image now serves the app with Gunicorn, which is appropriate for cloud deployment.
+Run the migration before starting code that uses database photos. To import old photos, run
+`flask import-legacy-photos` only in an environment that has the old upload files; it cannot
+recover files already missing from the host.
 
 Restore runbook
 

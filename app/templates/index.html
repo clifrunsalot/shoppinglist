@@ -334,6 +334,12 @@
   <div x-show="showOfflineStatus" x-cloak role="status" aria-live="polite"
     class="flex-shrink-0 border-b border-amber-200 bg-amber-50 px-4 py-2 text-center text-sm font-medium text-amber-900"
     x-text="offlineStatusText"></div>
+  <div x-show="photoConflict" x-cloak class="bg-amber-100 px-4 py-3 text-sm text-amber-900" role="alert">
+    <p x-text="photoConflict?.current ? `${photoConflict.current.name}: photo changed on another device. Your offline photo change is still saved here.` : `The item for a saved photo change is no longer available. The change is still saved here.`"></p>
+    <button x-show="photoConflict?.current" type="button" class="underline font-semibold" @click="resolvePhotoConflict(true)">Use my offline change</button>
+    <button type="button" class="ml-3 underline font-semibold" @click="resolvePhotoConflict(false)"
+      x-text="photoConflict?.current ? 'Keep server photo' : 'Discard saved photo change'"></button>
+  </div>
 
   <!-- MIDDLE PANEL: scrollable item list -->
   <main class="flex-1 min-h-0 overflow-y-auto px-3 py-3 pb-28 sm:pb-32" @scroll.passive="dismissCollapsedSelection()">
@@ -492,13 +498,13 @@
             ]"
             :style="swipeRowStyle(item.id)">
             <div class="relative flex-shrink-0">
-              <button type="button" @click.stop="item.photo_url ? openPhotoPreview(item) : triggerItemPhotoUpload(item.id)" @pointerdown.stop
+              <button type="button" @click.stop="photoSource(item) ? openPhotoPreview(item) : triggerItemPhotoUpload(item.id)" @pointerdown.stop
                 class="group flex h-12 w-12 items-center justify-center overflow-hidden rounded-xl border border-gray-200 bg-gray-50 text-gray-500 transition-colors hover:border-gray-300 hover:bg-gray-100"
-                :aria-label="item.photo_url ? 'Update item photo' : 'Add item photo'">
-                <template x-if="item.photo_url">
-                  <img :src="item.photo_url" :alt="`Photo for ${item.name}`" class="h-full w-full object-cover" />
+                :aria-label="photoSource(item) ? 'Update item photo' : 'Add item photo'">
+                <template x-if="photoSource(item)">
+                  <img :src="photoSource(item)" :alt="`Photo for ${item.name}`" class="h-full w-full object-cover" />
                 </template>
-                <template x-if="!item.photo_url">
+                <template x-if="!photoSource(item)">
                   <svg class="h-5 w-5" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24" aria-hidden="true">
                     <path stroke-linecap="round" stroke-linejoin="round" d="M4 7.5A2.5 2.5 0 016.5 5h2.2l1.1 1.5h5.4l1.1-1.5h2.2A2.5 2.5 0 0120 7.5v9A2.5 2.5 0 0117.5 19h-11A2.5 2.5 0 014 16.5v-9z" />
                     <circle cx="12" cy="12.5" r="3.2" />
@@ -742,7 +748,7 @@
           <button type="button" data-testid="photo-preview-close" @click="closePhotoPreview()" class="ml-3 inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-xl leading-none text-gray-400 hover:bg-gray-100 hover:text-gray-700" aria-label="Close photo preview">&times;</button>
         </div>
         <div class="bg-gray-950 p-3">
-          <img :src="photoPreviewItem.photo_url" :alt="`Photo for ${photoPreviewItem.name}`" class="max-h-[60vh] w-full rounded-xl object-contain" />
+          <img :src="photoSource(photoPreviewItem)" :alt="`Photo for ${photoPreviewItem.name}`" class="max-h-[60vh] w-full rounded-xl object-contain" />
         </div>
         <div class="flex gap-2 border-t border-gray-200 p-3">
           <button type="button" data-testid="photo-preview-replace" @click="replaceItemPhoto()" class="theme-primary flex-1 rounded-lg px-3 py-2.5 text-sm font-semibold">Replace</button>
@@ -1055,6 +1061,13 @@
         offlineShellAvailable: false,
         offlineShellChecked: false,
         pendingOfflineCheckCount: 0,
+        pendingPhotos: {},
+        photoCache: {},
+        syncingPhotos: false,
+        photoConflict: null,
+        photoCacheError: '',
+        photoSyncError: '',
+        photosCaching: 0,
         connectionStatus: navigator.onLine ? 'online' : 'offline',
         offlineListUnavailable: false,
         offlineSyncError: '',
@@ -1165,7 +1178,9 @@
 
         get showOfflineStatus() {
           return this.connectionStatus !== 'online' || this.pendingOfflineCheckCount > 0 ||
-            this.offlineStorageError || !this.offlineShellAvailable || this.offlineListUnavailable;
+            Object.keys(this.pendingPhotos).length > 0 || this.offlineStorageError ||
+            this.photoCacheError || this.photoSyncError || this.photosCaching > 0 ||
+            !this.offlineShellAvailable || this.offlineListUnavailable;
         },
 
         get offlineStatusText() {
@@ -1184,6 +1199,12 @@
           if (this.offlineSyncError) {
             return `Could not sync saved changes: ${this.offlineSyncError}`;
           }
+          if (this.photoSyncError) return `Could not sync saved photo: ${this.photoSyncError}`;
+          if (this.photoCacheError) return this.photoCacheError;
+          if (Object.keys(this.pendingPhotos).length) {
+            return `${Object.keys(this.pendingPhotos).length} photo change(s) saved on this device; waiting to sync.`;
+          }
+          if (this.photosCaching) return 'Saving photos for offline viewing.';
           if (this.connectionStatus === 'offline') {
             return this.pendingOfflineCheckCount
               ? `Offline — ${this.pendingOfflineCheckCount} change${this.pendingOfflineCheckCount === 1 ? '' : 's'} saved on this device.`
@@ -1976,7 +1997,7 @@
         },
 
         openPhotoPreview(item) {
-          if (item?.photo_url) {
+          if (item && this.photoSource(item)) {
             this.photoPreviewItem = item;
           }
         },
@@ -2000,10 +2021,7 @@
           }
 
           try {
-            const updated = await this.requestJson(`/api/items/${itemId}/photo`, {
-              method: 'DELETE',
-            }, 'Unable to delete item photo.');
-            this.replaceItemInState(updated);
+            await this.queuePhotoChange(itemId, null);
             this.closePhotoPreview();
           } catch (err) {
             alert(err.message);
@@ -2029,25 +2047,16 @@
             return;
           }
 
-          const formData = new FormData();
-          formData.append('photo', file);
-
           try {
-            const updated = await this.requestJson(`/api/items/${itemId}/photo`, {
-              method: 'POST',
-              body: formData,
-            }, 'Unable to upload item photo.');
-            this.replaceItemInState(updated);
-            if (this.selectedItem && this.selectedItem.id === itemId) {
-              this.setSelectedItemFromState(updated);
-            }
+            const data = await new Promise((resolve, reject) => {
+              const reader = new FileReader();
+              reader.onload = () => resolve(reader.result);
+              reader.onerror = () => reject(reader.error || new Error('Unable to read the photo.'));
+              reader.readAsDataURL(file);
+            });
+            await this.queuePhotoChange(itemId, { data, name: file.name, type: file.type });
           } catch (err) {
-            const message = err.status === 413
-              ? 'That image is too large. Please choose an image smaller than 5 MB.'
-              : err.status >= 500
-                ? 'The image could not be saved because the server encountered an error.'
-                : err.message || 'The image could not be uploaded. Please try again.';
-            alert(message);
+            alert(err.message || 'The image could not be saved. Please try again.');
           } finally {
             event.target.value = '';
           }
@@ -2317,7 +2326,7 @@
           }
 
           return new Promise((resolve) => {
-            const request = window.indexedDB.open(`shopping-list-offline-${offlineUserId}`, 1);
+            const request = window.indexedDB.open(`shopping-list-offline-${offlineUserId}`, 2);
             request.onupgradeneeded = () => {
               const database = request.result;
               if (!database.objectStoreNames.contains('snapshots')) {
@@ -2325,6 +2334,9 @@
               }
               if (!database.objectStoreNames.contains('checks')) {
                 database.createObjectStore('checks', { keyPath: 'id' });
+              }
+              if (!database.objectStoreNames.contains('photos')) {
+                database.createObjectStore('photos', { keyPath: 'id' });
               }
             };
             request.onsuccess = () => {
@@ -2398,6 +2410,217 @@
             request.onsuccess = () => resolve(request.result?.value ?? null);
             request.onerror = () => reject(request.error || new Error('Unable to read offline data.'));
           });
+        },
+
+        photoSource(item) {
+          if (!item) return null;
+          if (Object.prototype.hasOwnProperty.call(this.pendingPhotos, item.id)) {
+            return this.pendingPhotos[item.id].image?.data || null;
+          }
+          return this.photoCache[item.photo_url] || item.photo_url;
+        },
+
+        async readPendingPhotos() {
+          const database = await this.offlineDbPromise;
+          if (!database) throw new Error('Offline photo storage is unavailable.');
+          return new Promise((resolve, reject) => {
+            const request = database.transaction('photos', 'readonly').objectStore('photos').getAll();
+            request.onsuccess = () => resolve(request.result);
+            request.onerror = () => reject(request.error || new Error('Unable to read pending photos.'));
+          });
+        },
+
+        async loadPendingPhotos() {
+          try {
+            const entries = await this.readPendingPhotos();
+            this.pendingPhotos = Object.fromEntries(entries.map(entry => [entry.id, entry]));
+          } catch (error) {
+            this.offlineStorageError = true;
+            this.offlineStorageMessage = error.message;
+          }
+        },
+
+        async cacheItemPhotos(items) {
+          const urls = [...new Set(items.map(item => item.photo_url).filter(Boolean))];
+          if (urls.every(url => this.photoCache[url] || url.startsWith('data:image/'))) {
+            this.photoCacheError = '';
+            return;
+          }
+          this.photosCaching++;
+          let missing = false;
+          for (const url of urls) {
+            if (this.photoCache[url]) continue;
+            try {
+              const cached = await this.readOfflineSnapshot(`image:${url}`);
+              if (cached) {
+                this.photoCache = { ...this.photoCache, [url]: cached };
+                continue;
+              }
+              if (url.startsWith('data:image/')) continue;
+              if (!navigator.onLine || !url.startsWith('/')) {
+                missing = true;
+                continue;
+              }
+              const response = await fetch(url);
+              if (!response.ok || !response.headers.get('content-type')?.startsWith('image/')) {
+                missing = true;
+                continue;
+              }
+              const blob = await response.blob();
+              const data = await new Promise((resolve, reject) => {
+                const reader = new FileReader();
+                reader.onload = () => resolve(reader.result);
+                reader.onerror = () => reject(reader.error || new Error('Unable to read the photo.'));
+                reader.readAsDataURL(blob);
+              });
+              await this.saveOfflineSnapshot(`image:${url}`, data);
+              this.photoCache = { ...this.photoCache, [url]: data };
+            } catch (error) {
+              missing = true;
+              console.error('Unable to save photo for offline use:', error);
+            }
+          }
+          this.photoCacheError = missing ? 'Some photos could not be saved for offline viewing.' : '';
+          this.photosCaching--;
+        },
+
+        async queuePhotoChange(itemId, image) {
+          const database = await this.offlineDbPromise;
+          const item = this.getItemStateSnapshot(itemId);
+          if (!item) throw new Error('This item is no longer available.');
+          if (!database) {
+            if (!navigator.onLine) throw new Error('Unable to save the photo on this device while offline.');
+            const body = image ? this.photoFormData(image) : undefined;
+            const updated = await this.requestJson(`/api/items/${itemId}/photo`, {
+              method: image ? 'POST' : 'DELETE',
+              headers: { 'X-Expected-Photo-Url': item.photo_url || '' }, body,
+            }, 'Unable to save photo.');
+            this.replaceItemInState(updated);
+            return;
+          }
+          await new Promise((resolve, reject) => {
+            const transaction = database.transaction('photos', 'readwrite');
+            const store = transaction.objectStore('photos');
+            const request = store.get(itemId);
+            request.onsuccess = () => store.put({
+              id: itemId,
+              expected: request.result?.expected ?? item.photo_url ?? '',
+              image,
+              revision: `${Date.now()}-${Math.random().toString(36).slice(2)}`,
+            });
+            transaction.oncomplete = resolve;
+            transaction.onerror = () => reject(transaction.error || new Error('Unable to save the photo on this device.'));
+            transaction.onabort = () => reject(transaction.error || new Error('Unable to save the photo on this device.'));
+          });
+          await this.loadPendingPhotos();
+          await this.syncOfflinePhotos();
+        },
+
+        photoFormData(image) {
+          const bytes = Uint8Array.from(atob(image.data.split(',')[1]), char => char.charCodeAt(0));
+          const body = new FormData();
+          body.append('photo', new Blob([bytes], { type: image.type }), image.name);
+          return body;
+        },
+
+        async updatePendingPhoto(entry, updatedUrl, discard = false) {
+          const database = await this.offlineDbPromise;
+          return new Promise((resolve, reject) => {
+            const transaction = database.transaction('photos', 'readwrite');
+            const store = transaction.objectStore('photos');
+            const request = store.get(entry.id);
+            request.onsuccess = () => {
+              const current = request.result;
+              if (!current) return;
+              if (current.revision === entry.revision) {
+                if (discard || updatedUrl !== undefined) store.delete(entry.id);
+              } else if (updatedUrl !== undefined && current.expected === entry.expected) {
+                current.expected = updatedUrl || '';
+                store.put(current);
+              }
+            };
+            transaction.oncomplete = resolve;
+            transaction.onerror = () => reject(transaction.error || new Error('Unable to update pending photo.'));
+            transaction.onabort = () => reject(transaction.error || new Error('Unable to update pending photo.'));
+          });
+        },
+
+        async resolvePhotoConflict(overwrite) {
+          const conflict = this.photoConflict;
+          if (!conflict) return;
+          if (overwrite && !confirm('Overwrite the photo changed on the server with your offline change?')) return;
+          if (!conflict.current && !confirm('Discard the saved photo change for this unavailable item?')) return;
+          const database = await this.offlineDbPromise;
+          await new Promise((resolve, reject) => {
+            const transaction = database.transaction('photos', 'readwrite');
+            const store = transaction.objectStore('photos');
+            const request = store.get(conflict.entry.id);
+            request.onsuccess = () => {
+              if (request.result?.revision !== conflict.entry.revision) return;
+              if (overwrite) {
+                store.put({ ...request.result, expected: conflict.current.photo_url || '' });
+              } else {
+                store.delete(conflict.entry.id);
+              }
+            };
+            transaction.oncomplete = resolve;
+            transaction.onerror = () => reject(transaction.error || new Error('Unable to resolve photo conflict.'));
+            transaction.onabort = () => reject(transaction.error || new Error('Unable to resolve photo conflict.'));
+          }).catch(error => {
+            this.offlineStorageError = true;
+            this.offlineStorageMessage = error.message;
+            throw error;
+          });
+          this.photoConflict = null;
+          if (conflict.current) this.replaceItemInState(conflict.current);
+          await this.loadPendingPhotos();
+          await this.saveOfflineSnapshotSafely('items', this.items);
+          await this.syncOfflinePhotos();
+        },
+
+        async syncOfflinePhotos() {
+          if (this.syncingPhotos || !navigator.onLine || this.photoConflict) return;
+          this.syncingPhotos = true;
+          try {
+            const entries = await this.readPendingPhotos();
+            for (const entry of entries) {
+              const headers = { 'X-Expected-Photo-Url': entry.expected };
+              let body;
+              if (entry.image) {
+                body = this.photoFormData(entry.image);
+              }
+              let updated;
+              try {
+                updated = await this.requestJson(`/api/items/${entry.id}/photo`, {
+                  method: entry.image ? 'POST' : 'DELETE', headers, body,
+                }, 'Unable to sync photo.');
+              } catch (error) {
+                if (error.status === 409 && error.responsePayload?.current) {
+                  this.photoConflict = { entry, current: error.responsePayload.current };
+                } else if (error.status === 404) {
+                  this.photoConflict = { entry, current: null };
+                } else {
+                  this.photoSyncError = error.message;
+                  if (error.status === 401) this.connectionStatus = 'auth-required';
+                }
+                break;
+              }
+              if (entry.image && updated.photo_url) {
+                await this.saveOfflineSnapshot(`image:${updated.photo_url}`, entry.image.data);
+                this.photoCache = { ...this.photoCache, [updated.photo_url]: entry.image.data };
+              }
+              await this.updatePendingPhoto(entry, updated.photo_url);
+              this.photoSyncError = '';
+              this.replaceItemInState(updated);
+              await this.loadPendingPhotos();
+              await this.saveOfflineSnapshotSafely('items', this.items);
+            }
+          } catch (error) {
+            this.offlineStorageError = true;
+            this.offlineStorageMessage = error.message;
+          } finally {
+            this.syncingPhotos = false;
+          }
         },
 
         async saveOfflineSnapshot(key, value) {
@@ -2607,6 +2830,7 @@
         async fetchItems() {
           await this.offlineDbPromise;
           try {
+            await this.loadPendingPhotos();
             const serverItems = await this.requestJson('/api/items', {}, 'Unable to load items.');
             this.connectionStatus = 'online';
             this.offlineListUnavailable = false;
@@ -2614,13 +2838,17 @@
             this.items = await this.applyQueuedOfflineChecks(serverItems);
             this.hasLoadedItems = true;
             this.syncActiveFilter();
+            await this.cacheItemPhotos(serverItems);
             await this.syncOfflineChecks();
+            await this.syncOfflinePhotos();
           } catch (error) {
             this.connectionStatus = error.status === 401 ? 'auth-required' : 'offline';
             try {
               const cachedItems = await this.readOfflineSnapshot('items');
               if (Array.isArray(cachedItems)) {
+                await this.loadPendingPhotos();
                 this.items = await this.applyQueuedOfflineChecks(cachedItems);
+                await this.cacheItemPhotos(cachedItems);
                 this.hasLoadedItems = true;
                 this.offlineListUnavailable = false;
                 this.syncActiveFilter();
@@ -2700,7 +2928,9 @@
             }
             this.items = this.items.filter(item => freshById.has(item.id));
             await this.saveOfflineSnapshotSafely('items', this.items);
+            await this.cacheItemPhotos(this.items);
             await this.syncOfflineChecks();
+            await this.syncOfflinePhotos();
             if (this.selectedItem && this.panelOpen && this.panelMode === 'detail') {
               const fresh = freshById.get(this.selectedItem.id);
               if (fresh && fresh.version !== this.selectedItem.version) {

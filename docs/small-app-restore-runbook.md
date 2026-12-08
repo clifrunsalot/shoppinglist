@@ -37,6 +37,7 @@ Safety Backup Commands
 
 Routine Backup Commands
 - Run these nightly or before risky admin edits.
+- Full database backups include database-stored photos. Defaults-only exports contain photo URLs but not the `item_photos` data; keep a full backup as well. Back up `app/static/uploads/items` separately while legacy file-based photos remain.
 
 Script shortcuts
 1. Backup defaults quickly:

@@ -46,7 +46,7 @@ def test_item_photo_picker_allows_library_selection_and_replacement(
         chooser.value.set_files({'name': 'album.png', 'mimeType': 'image/png', 'buffer': image})
     assert uploaded.value.status == 200
     first_url = uploaded.value.json()['photo_url']
-    expect(row.locator('img')).to_have_attribute('src', first_url)
+    expect(row.locator('img')).to_have_attribute('src', f"data:image/png;base64,{base64.b64encode(image).decode()}")
     row.get_by_role('button', name='Update item photo', exact=True).click()
     with page.expect_file_chooser() as chooser:
         page.get_by_test_id('photo-preview-replace').click()
@@ -54,7 +54,8 @@ def test_item_photo_picker_allows_library_selection_and_replacement(
         chooser.value.set_files({'name': 'another-album-photo.png', 'mimeType': 'image/png', 'buffer': image})
     assert replaced.value.status == 200
     assert replaced.value.json()['photo_url'] != first_url
-    expect(row.locator('img')).to_have_attribute('src', replaced.value.json()['photo_url'])
+    expect(row.locator('img')).to_be_visible()
+    assert row.locator('img').evaluate('(img) => img.complete && img.naturalWidth > 0')
 
 
 @pytest.mark.parametrize('width', [390, 1280])

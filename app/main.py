@@ -11,7 +11,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 import click
-from flask import Flask, flash, g, jsonify, redirect, render_template, request, url_for
+from flask import Flask, Response, flash, g, jsonify, redirect, render_template, request, url_for
 from flask_limiter import Limiter
 from flask_limiter.util import get_remote_address
 from flask_seasurf import SeaSurf
@@ -21,7 +21,7 @@ from werkzeug.exceptions import RequestEntityTooLarge
 from sqlalchemy import text
 
 from app.db import db, migrate
-from app.models import AppSetting, AuditLog, DefaultCategoryTemplate, DefaultItemTemplate, DefaultStoreTemplate, Household, HouseholdInvite, HouseholdMember, Item, SignupToken, Store, User
+from app.models import AppSetting, AuditLog, DefaultCategoryTemplate, DefaultItemTemplate, DefaultStoreTemplate, Household, HouseholdInvite, HouseholdMember, Item, ItemPhoto, SignupToken, Store, User
 
 
 MAX_REQUEST_BYTES = 5 * 1024 * 1024
@@ -1072,6 +1072,50 @@ def create_app(config_overrides=None):
         db.session.commit()
         click.echo(f'Created user {normalized_email}')
 
+    @app.cli.command('import-legacy-photos')
+    def import_legacy_photos_command():
+        prefix = '/static/uploads/items/'
+        content_types = {'.jpg': 'image/jpeg', '.jpeg': 'image/jpeg',
+                         '.png': 'image/png', '.webp': 'image/webp'}
+        urls = {
+            url for (url,) in db.session.query(Item.photo_url).filter(Item.photo_url.startswith(prefix))
+        } | {
+            url for (url,) in db.session.query(DefaultItemTemplate.photo_url).filter(
+                DefaultItemTemplate.photo_url.startswith(prefix)
+            )
+        }
+        imported = 0
+        missing = 0
+        for old_url in sorted(urls):
+            name = old_url.removeprefix(prefix)
+            extension = Path(name).suffix.lower()
+            if Path(name).name != name or extension not in content_types:
+                click.echo(f'Skipped invalid legacy photo path: {old_url}', err=True)
+                missing += 1
+                continue
+            path = Path(app.static_folder) / 'uploads' / 'items' / name
+            try:
+                content = path.read_bytes()
+            except OSError as error:
+                click.echo(f'Could not read {old_url}: {error}', err=True)
+                missing += 1
+                continue
+            if not content or len(content) > MAX_REQUEST_BYTES:
+                click.echo(f'Skipped empty or oversized photo: {old_url}', err=True)
+                missing += 1
+                continue
+            photo = ItemPhoto(content=content, content_type=content_types[extension])
+            db.session.add(photo)
+            db.session.flush()
+            new_url = f'/api/photos/{photo.id}'
+            Item.query.filter_by(photo_url=old_url).update({'photo_url': new_url})
+            DefaultItemTemplate.query.filter_by(photo_url=old_url).update({'photo_url': new_url})
+            db.session.commit()
+            imported += 1
+        click.echo(f'Imported {imported} legacy photo(s); {missing} unavailable or invalid.')
+        if missing:
+            raise click.ClickException('Some legacy photos were not imported; restore their files and retry.')
+
     @app.route('/healthz')
     def healthz():
         return jsonify({'status': 'ok'})
@@ -1872,6 +1916,23 @@ def create_app(config_overrides=None):
         db.session.commit()
         return jsonify(serialize(item)), 201
 
+    @app.route('/api/photos/<string:photo_id>')
+    @login_required
+    def api_photo_get(photo_id):
+        photo = db.get_or_404(ItemPhoto, photo_id)
+        photo_url = url_for('api_photo_get', photo_id=photo_id)
+        household = get_or_create_household_for_user(current_user)
+        visible = Item.query.filter(
+            Item.photo_url == photo_url,
+            db.or_(Item.household_id == household.id,
+                   db.and_(Item.household_id.is_(None), Item.user_id == current_user.id)),
+        ).first()
+        if visible is None and DefaultItemTemplate.query.filter_by(photo_url=photo_url).first() is None:
+            return error_response('photo not found', 404)
+        response = Response(photo.content, mimetype=photo.content_type)
+        response.headers['Cache-Control'] = 'private, no-store'
+        return response
+
     @app.route('/api/items/<int:item_id>/photo', methods=['POST'])
     @login_required
     def api_item_photo_upload(item_id):
@@ -1882,7 +1943,12 @@ def create_app(config_overrides=None):
                 Item.household_id == household.id,
                 db.and_(Item.household_id.is_(None), Item.user_id == current_user.id),
             ),
-        ).first_or_404()
+        ).with_for_update().first_or_404()
+
+        if 'X-Expected-Photo-Url' in request.headers and (
+            request.headers['X-Expected-Photo-Url'] != (item.photo_url or '')
+        ):
+            return jsonify({'error': 'Photo changed on another device.', 'current': serialize(item)}), 409
 
         uploaded_file = request.files.get('photo')
         if uploaded_file is None or uploaded_file.filename == '':
@@ -1896,13 +1962,15 @@ def create_app(config_overrides=None):
         if uploaded_file.content_length and uploaded_file.content_length > 5 * 1024 * 1024:
             return error_response('photo must be smaller than 5 MB', 400)
 
-        target_dir = Path(app.config['UPLOAD_FOLDER'])
-        target_dir.mkdir(parents=True, exist_ok=True)
-        safe_name = f'item-{item.id}-{secrets.token_hex(8)}{extension}'
-        target_path = target_dir / safe_name
-        uploaded_file.save(target_path)
-
-        item.photo_url = f'/static/uploads/items/{safe_name}'
+        content = uploaded_file.read(MAX_REQUEST_BYTES + 1)
+        if not content or len(content) > MAX_REQUEST_BYTES:
+            return error_response('photo must be nonempty and smaller than 5 MB', 400)
+        content_types = {'.jpg': 'image/jpeg', '.jpeg': 'image/jpeg',
+                         '.png': 'image/png', '.webp': 'image/webp'}
+        photo = ItemPhoto(content=content, content_type=content_types[extension])
+        db.session.add(photo)
+        db.session.flush()
+        item.photo_url = url_for('api_photo_get', photo_id=photo.id)
         item.version = (item.version if item.version is not None else 1) + 1
         db.session.commit()
         return jsonify(serialize(item))
@@ -1917,7 +1985,12 @@ def create_app(config_overrides=None):
                 Item.household_id == household.id,
                 db.and_(Item.household_id.is_(None), Item.user_id == current_user.id),
             ),
-        ).first_or_404()
+        ).with_for_update().first_or_404()
+
+        if 'X-Expected-Photo-Url' in request.headers and (
+            request.headers['X-Expected-Photo-Url'] != (item.photo_url or '')
+        ):
+            return jsonify({'error': 'Photo changed on another device.', 'current': serialize(item)}), 409
 
         shared_photo = item.photo_url and (
             DefaultItemTemplate.query.filter_by(photo_url=item.photo_url).first() is not None or

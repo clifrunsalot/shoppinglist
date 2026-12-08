@@ -1,10 +1,124 @@
 import json
 import time
+import base64
+import io
 
 import pytest
 
 from app.db import db
 from app.models import Item
+
+
+PHOTO = base64.b64decode(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aE1sAAAAASUVORK5CYII='
+)
+
+
+@pytest.mark.parametrize('conflict', ['none', 'overwrite', 'keep'])
+def test_offline_photo_edit_survives_reload_and_syncs(
+    browser_page, live_server, create_user, app, conflict,
+):
+    expect = pytest.importorskip('playwright.sync_api').expect
+    user = create_user('offline-photo@example.com')
+    with app.app_context():
+        item = Item(name='Offline photo', user_id=user['id'])
+        db.session.add(item)
+        db.session.commit()
+        item_id = item.id
+    client = app.test_client()
+    client.post('/login', data={'email': user['email'], 'password': user['password']})
+    original = client.post(f'/api/items/{item_id}/photo',
+                           data={'photo': (io.BytesIO(PHOTO), 'original.png')},
+                           content_type='multipart/form-data')
+    assert original.status_code == 200
+    page = browser_page
+    page.goto(f'{live_server}/login', wait_until='domcontentloaded')
+    page.locator('#email').fill(user['email'])
+    page.locator('#password').fill(user['password'])
+    page.get_by_role('button', name='Sign In').click()
+    row = page.get_by_test_id(f'item-row-{item_id}')
+    expect(row.locator('img')).to_be_visible()
+    page.wait_for_function(
+        'url => !!document.body._x_dataStack[0].photoCache[url]',
+        arg=original.get_json()['photo_url'],
+    )
+    page.context.set_offline(True)
+    page.reload(wait_until='domcontentloaded')
+    row = page.get_by_test_id(f'item-row-{item_id}')
+    expect(row.locator('img')).to_be_visible()
+    assert row.locator('img').evaluate('(img) => img.complete && img.naturalWidth > 0')
+    row.get_by_role('button', name='Update item photo').click()
+    with page.expect_file_chooser() as chooser:
+        page.get_by_test_id('photo-preview-replace').click()
+    chooser.value.set_files({'name': 'offline.png', 'mimeType': 'image/png', 'buffer': PHOTO})
+    expect(page.locator('div[role="status"]')).to_contain_text('photo change')
+    page.reload(wait_until='domcontentloaded')
+    expect(page.locator('div[role="status"]')).to_contain_text('photo change')
+    expect(page.get_by_test_id(f'item-row-{item_id}').locator('img')).to_be_visible()
+    if conflict != 'none':
+        changed = client.post(f'/api/items/{item_id}/photo',
+                              data={'photo': (io.BytesIO(PHOTO), 'remote.png')},
+                              content_type='multipart/form-data')
+        assert changed.status_code == 200
+    page.context.set_offline(False)
+    if conflict != 'none':
+        expect(page.get_by_role('alert')).to_contain_text('photo changed on another device')
+        if conflict == 'overwrite':
+            page.once('dialog', lambda dialog: dialog.accept())
+            page.get_by_role('button', name='Use my offline change').click()
+        else:
+            page.get_by_role('button', name='Keep server photo').click()
+    page.wait_for_function('!Object.keys(document.body._x_dataStack[0].pendingPhotos).length', timeout=15000)
+    with app.app_context():
+        updated = db.session.get(Item, item_id)
+        assert updated.photo_url != original.get_json()['photo_url']
+        if conflict == 'overwrite':
+            assert updated.photo_url != changed.get_json()['photo_url']
+        elif conflict == 'keep':
+            assert updated.photo_url == changed.get_json()['photo_url']
+        new_url = updated.photo_url
+    assert client.get(new_url).data == PHOTO
+
+
+def test_offline_add_then_delete_photo(browser_page, live_server, create_user, app):
+    expect = pytest.importorskip('playwright.sync_api').expect
+    user = create_user('offline-add-photo@example.com')
+    with app.app_context():
+        item = Item(name='Photo to add', user_id=user['id'])
+        db.session.add(item)
+        db.session.commit()
+        item_id = item.id
+    page = browser_page
+    page.goto(f'{live_server}/login', wait_until='domcontentloaded')
+    page.locator('#email').fill(user['email'])
+    page.locator('#password').fill(user['password'])
+    page.get_by_role('button', name='Sign In').click()
+    row = page.get_by_test_id(f'item-row-{item_id}')
+    expect(row).to_be_visible()
+    expect(page.locator('div[role="status"]')).to_be_hidden(timeout=15000)
+    page.context.set_offline(True)
+    with page.expect_file_chooser() as chooser:
+        row.get_by_role('button', name='Add item photo').click()
+    chooser.value.set_files({'name': 'offline.png', 'mimeType': 'image/png', 'buffer': PHOTO})
+    expect(row.locator('img')).to_be_visible()
+    page.reload(wait_until='domcontentloaded')
+    row = page.get_by_test_id(f'item-row-{item_id}')
+    expect(row.locator('img')).to_be_visible()
+    page.context.set_offline(False)
+    page.wait_for_function('!Object.keys(document.body._x_dataStack[0].pendingPhotos).length', timeout=15000)
+    with app.app_context():
+        assert db.session.get(Item, item_id).photo_url
+    page.context.set_offline(True)
+    row.get_by_role('button', name='Update item photo').click()
+    page.once('dialog', lambda dialog: dialog.accept())
+    page.get_by_test_id('photo-preview-delete').click()
+    expect(row.get_by_role('button', name='Add item photo')).to_be_visible()
+    page.reload(wait_until='domcontentloaded')
+    expect(page.get_by_test_id(f'item-row-{item_id}').get_by_role('button', name='Add item photo')).to_be_visible()
+    page.context.set_offline(False)
+    page.wait_for_function('!Object.keys(document.body._x_dataStack[0].pendingPhotos).length', timeout=15000)
+    with app.app_context():
+        assert db.session.get(Item, item_id).photo_url is None
 
 
 def test_authenticated_app_exposes_offline_shell_and_manifest(auth_client):
@@ -13,23 +127,23 @@ def test_authenticated_app_exposes_offline_shell_and_manifest(auth_client):
     assert b'rel="manifest"' in page.data
     assert b'indexedDB' in page.data
 
-    worker = auth_client.get('/service-worker.js')
-    assert worker.status_code == 200
-    assert worker.headers['Service-Worker-Allowed'] == '/'
-    assert 'connect-src' in worker.headers['Content-Security-Policy']
-    assert b'__offline_shopping_list_shell__' in worker.data
+    with auth_client.get('/service-worker.js') as worker:
+        assert worker.status_code == 200
+        assert worker.headers['Service-Worker-Allowed'] == '/'
+        assert 'connect-src' in worker.headers['Content-Security-Policy']
+        assert b'__offline_shopping_list_shell__' in worker.data
 
-    manifest = auth_client.get('/static/manifest.webmanifest')
-    assert manifest.status_code == 200
-    assert json.loads(manifest.data) == {
-        'name': 'Grocery List',
-        'short_name': 'Groceries',
-        'start_url': '/',
-        'scope': '/',
-        'display': 'standalone',
-        'background_color': '#f3f7f2',
-        'theme_color': '#16a34a',
-    }
+    with auth_client.get('/static/manifest.webmanifest') as manifest:
+        assert manifest.status_code == 200
+        assert json.loads(manifest.data) == {
+            'name': 'Grocery List',
+            'short_name': 'Groceries',
+            'start_url': '/',
+            'scope': '/',
+            'display': 'standalone',
+            'background_color': '#f3f7f2',
+            'theme_color': '#16a34a',
+        }
 
 
 def test_checked_state_survives_offline_reload_and_syncs(

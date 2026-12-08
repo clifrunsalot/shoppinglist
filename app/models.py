@@ -86,6 +86,15 @@ class Item(db.Model):
     created_at = db.Column(db.DateTime, default=_utcnow)
 
 
+class ItemPhoto(db.Model):
+    __tablename__ = 'item_photos'
+
+    id = db.Column(db.String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    content = db.Column(db.LargeBinary, nullable=False)
+    content_type = db.Column(db.String(20), nullable=False)
+    created_at = db.Column(db.DateTime, default=_utcnow)
+
+
 class DefaultStoreTemplate(db.Model):
     __tablename__ = 'default_store_templates'
 

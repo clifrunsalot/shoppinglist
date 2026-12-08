@@ -709,8 +709,7 @@ def test_items_api_accepts_photo_upload_and_serializes_photo_url(auth_client, au
 
     assert response.status_code == 200
     payload = response.get_json()
-    assert payload['photo_url'].startswith('/static/uploads/items/')
-    assert payload['photo_url'].endswith('.jpg')
+    assert payload['photo_url'].startswith('/api/photos/')
 
     list_response = auth_client.get('/api/items')
     assert list_response.status_code == 200
@@ -722,6 +721,67 @@ def test_items_api_accepts_photo_upload_and_serializes_photo_url(auth_client, au
 
     refreshed_response = auth_client.get('/api/items')
     assert refreshed_response.get_json()[0]['photo_url'] is None
+
+
+def test_photo_storage_authorization_and_conflicts(auth_client, auth_user, app, create_user):
+    with app.app_context():
+        item = Item(name='Private photo', user_id=auth_user['id'])
+        db.session.add(item)
+        db.session.commit()
+        item_id = item.id
+    upload = auth_client.post(
+        f'/api/items/{item_id}/photo',
+        data={'photo': (io.BytesIO(b'photo-bytes'), 'photo.png')},
+        headers={'X-Expected-Photo-Url': ''},
+        content_type='multipart/form-data',
+    )
+    assert upload.status_code == 200
+    photo_url = upload.get_json()['photo_url']
+    response = auth_client.get(photo_url)
+    assert response.data == b'photo-bytes'
+    assert response.content_type == 'image/png'
+    assert response.headers['Cache-Control'] == 'private, no-store'
+    other = create_user('other-photo@example.com')
+    other_client = app.test_client()
+    other_client.post('/login', data={'email': other['email'], 'password': other['password']})
+    assert other_client.get(photo_url).status_code == 404
+    assert app.test_client().get(photo_url, headers={'Accept': 'application/json'}).status_code == 401
+    conflict = auth_client.delete(f'/api/items/{item_id}/photo', headers={'X-Expected-Photo-Url': ''})
+    assert conflict.status_code == 409
+    assert conflict.get_json()['current']['photo_url'] == photo_url
+    assert auth_client.get(photo_url).data == b'photo-bytes'
+    deleted = auth_client.delete(f'/api/items/{item_id}/photo', headers={'X-Expected-Photo-Url': photo_url})
+    assert deleted.status_code == 200
+    assert deleted.get_json()['photo_url'] is None
+
+
+def test_import_legacy_photos_preserves_shared_references(auth_user, app, tmp_path, monkeypatch):
+    monkeypatch.setattr(app, 'static_folder', str(tmp_path))
+    folder = tmp_path / 'uploads' / 'items'
+    folder.mkdir(parents=True)
+    (folder / 'legacy.jpg').write_bytes(b'legacy-photo')
+    with app.app_context():
+        url = '/static/uploads/items/legacy.jpg'
+        item = Item(name='Legacy', user_id=auth_user['id'], photo_url=url)
+        template = DefaultItemTemplate(name='Legacy', photo_url=url)
+        missing = Item(name='Missing', user_id=auth_user['id'],
+                       photo_url='/static/uploads/items/missing.jpg')
+        db.session.add_all([item, template, missing])
+        db.session.commit()
+        item_id, template_id, missing_id = item.id, template.id, missing.id
+    result = app.test_cli_runner().invoke(args=['import-legacy-photos'])
+    assert result.exit_code != 0
+    assert 'Imported 1 legacy photo(s); 1 unavailable or invalid.' in result.output
+    with app.app_context():
+        item = db.session.get(Item, item_id)
+        template = db.session.get(DefaultItemTemplate, template_id)
+        assert item.photo_url.startswith('/api/photos/')
+        assert template.photo_url == item.photo_url
+        assert db.session.get(Item, missing_id).photo_url == '/static/uploads/items/missing.jpg'
+    (folder / 'missing.jpg').write_bytes(b'recovered')
+    result = app.test_cli_runner().invoke(args=['import-legacy-photos'])
+    assert result.exit_code == 0
+    assert 'Imported 1 legacy photo(s); 0 unavailable or invalid.' in result.output
 
 
 def test_items_api_returns_meaningful_error_for_oversized_photo(auth_client, auth_user, app):
