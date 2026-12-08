@@ -33,6 +33,15 @@ def test_default_indicator_in_normal_list(browser_page, live_server, seeded_stor
     bread = page.get_by_test_id(f"item-row-{seeded_store_persistence_data['item_ids']['bread']}")
     expect(apples.get_by_role('img', name='On default list')).to_be_visible()
     expect(bread.get_by_test_id('default-item-indicator')).to_have_count(0)
+    apples.click()
+    open_detail_panel(page)
+    expect(page.get_by_test_id('add-to-defaults')).to_have_count(0)
+    page.get_by_test_id('detail-tab-advanced').click()
+    expect(page.get_by_test_id('add-to-defaults')).to_have_count(0)
+    page.get_by_test_id('panel-close').click()
+    bread.click()
+    open_detail_panel(page)
+    expect(page.get_by_test_id('add-to-defaults')).to_be_visible()
 
 
 @pytest.mark.parametrize('width', [390, 1280])
@@ -119,7 +128,7 @@ def test_default_catalog_refreshes_after_contribution(
 
 
 @pytest.mark.parametrize('width', [390, 1280])
-def test_selected_item_contribution_saves_edits_and_reports_existing(
+def test_selected_item_contribution_saves_edits_and_hides_action(
     browser_page, live_server, seeded_store_persistence_data, app, width,
 ):
     expect = pytest.importorskip('playwright.sync_api').expect
@@ -143,8 +152,7 @@ def test_selected_item_contribution_saves_edits_and_reports_existing(
     expect(page.get_by_test_id(
         f"item-row-{seeded_store_persistence_data['item_ids']['apples']}"
     ).get_by_test_id('default-item-indicator')).to_be_visible()
-    page.get_by_test_id('add-to-defaults').click()
-    expect(message).to_have_text('Already in the default list as "Fresh Basil".')
+    expect(page.get_by_test_id('add-to-defaults')).to_have_count(0)
     with app.app_context():
         assert DefaultItemTemplate.query.filter_by(name='Fresh Basil').count() == 1
     page.get_by_test_id('panel-close').click()
@@ -184,6 +192,7 @@ def test_selected_item_contribution_spelling_choices(
         expect(page.get_by_test_id('default-contribution-message')).to_contain_text(
             f'Now using the default name "{default_name}".'
         )
+    expect(page.get_by_test_id('add-to-defaults')).to_have_count(0)
     with app.app_context():
         assert DefaultItemTemplate.query.filter_by(name=item_name).count() == int(add_anyway)
 

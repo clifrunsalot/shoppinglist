@@ -809,11 +809,15 @@
 
               <div class="flex-1 overflow-y-auto px-4 py-4">
                 <div class="mb-4 space-y-2">
-                  <button data-testid="add-to-defaults" @click="addSelectedItemToDefaults()"
-                    :disabled="defaultContributionSaving"
-                    class="theme-outline w-full rounded-xl border px-3 py-2 text-sm font-semibold disabled:opacity-40"
-                    x-text="defaultContributionSaving ? 'Checking defaults...' : 'Add to default list'"></button>
-                  <p class="text-xs text-gray-500">Adds to the shared catalog and distributes to active accounts.</p>
+                  <template x-if="!(selectedItem.is_default ?? Boolean(selectedItem.template_item_id))">
+                    <div class="space-y-2">
+                      <button data-testid="add-to-defaults" @click="addSelectedItemToDefaults()"
+                        :disabled="defaultContributionSaving"
+                        class="theme-outline w-full rounded-xl border px-3 py-2 text-sm font-semibold disabled:opacity-40"
+                        x-text="defaultContributionSaving ? 'Checking defaults...' : 'Add to default list'"></button>
+                      <p class="text-xs text-gray-500">Adds to the shared catalog and distributes to active accounts.</p>
+                    </div>
+                  </template>
                   <p data-testid="default-contribution-message" role="status" aria-live="polite"
                     :class="defaultContributionMessage.type === 'error' ? 'text-red-700' : 'text-gray-700'"
                     class="text-sm" x-text="defaultContributionMessage.text"></p>
