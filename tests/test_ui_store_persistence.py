@@ -18,6 +18,24 @@ def open_settings(page):
 
 
 @pytest.mark.parametrize('width', [390, 1280])
+def test_default_indicator_in_normal_list(browser_page, live_server, seeded_store_persistence_data, app, width):
+    expect = pytest.importorskip('playwright.sync_api').expect
+    with app.app_context():
+        db.session.add(DefaultItemTemplate(name='Apples'))
+        db.session.commit()
+    page = browser_page
+    page.set_viewport_size({'width': width, 'height': 900})
+    page.goto(f'{live_server}/login', wait_until='domcontentloaded')
+    page.locator('#email').fill(seeded_store_persistence_data['email'])
+    page.locator('#password').fill(seeded_store_persistence_data['password'])
+    page.get_by_role('button', name='Sign In').click()
+    apples = page.get_by_test_id(f"item-row-{seeded_store_persistence_data['item_ids']['apples']}")
+    bread = page.get_by_test_id(f"item-row-{seeded_store_persistence_data['item_ids']['bread']}")
+    expect(apples.get_by_role('img', name='On default list')).to_be_visible()
+    expect(bread.get_by_test_id('default-item-indicator')).to_have_count(0)
+
+
+@pytest.mark.parametrize('width', [390, 1280])
 def test_item_photo_picker_allows_library_selection_and_replacement(
     browser_page, live_server, seeded_store_persistence_data, app, tmp_path, monkeypatch, width,
 ):
@@ -122,6 +140,9 @@ def test_selected_item_contribution_saves_edits_and_reports_existing(
     page.get_by_test_id('add-to-defaults').click()
     message = page.get_by_test_id('default-contribution-message')
     expect(message).to_have_text('"Fresh Basil" was added to the default list.')
+    expect(page.get_by_test_id(
+        f"item-row-{seeded_store_persistence_data['item_ids']['apples']}"
+    ).get_by_test_id('default-item-indicator')).to_be_visible()
     page.get_by_test_id('add-to-defaults').click()
     expect(message).to_have_text('Already in the default list as "Fresh Basil".')
     with app.app_context():

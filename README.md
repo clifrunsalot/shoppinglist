@@ -121,6 +121,9 @@ Administration and defaults
   members do not receive separate copies of the same default. Linking an existing,
   unlinked item preserves its details. Previously created duplicates are not automatically
   deleted; use the existing-default confirmation flow to resolve them deliberately.
+- A star in the shopping list marks items linked to a default or matching a default's name
+  under the same case, punctuation, and word-order rules used when contributing defaults.
+  Offline, the indicator reflects the most recently saved list.
 - Default photos appear in the default catalog and are inherited when creating or importing
   items from defaults. Existing personal photos are not overwritten on import. Removing or
   replacing the original item's photo does not remove the saved default photo.

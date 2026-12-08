@@ -6,7 +6,7 @@ import io
 import pytest
 
 from app.db import db
-from app.models import Item
+from app.models import DefaultItemTemplate, Item
 
 
 PHOTO = base64.b64decode(
@@ -152,6 +152,7 @@ def test_checked_state_survives_offline_reload_and_syncs(
     expect = pytest.importorskip('playwright.sync_api').expect
     user = create_user('offline-browser@example.com')
     with app.app_context():
+        db.session.add(DefaultItemTemplate(name='Apples'))
         item = Item(name='Apples', quantity=1, user_id=user['id'])
         db.session.add(item)
         db.session.commit()
@@ -184,6 +185,7 @@ def test_checked_state_survives_offline_reload_and_syncs(
     page.reload(wait_until='domcontentloaded')
     row = page.get_by_test_id(f'item-row-{item_id}')
     expect(row.get_by_role('button', name='Mark pending')).to_be_visible()
+    expect(row.get_by_role('img', name='On default list')).to_be_visible()
 
     with app.app_context():
         concurrent_item = db.session.get(Item, item_id)

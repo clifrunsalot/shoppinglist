@@ -833,6 +833,11 @@ def create_app(config_overrides=None):
         return error_response('categories are managed by an administrator', 403)
 
     def serialize(item):
+        if not hasattr(g, 'default_item_names'):
+            names = [name for (name,) in db.session.query(DefaultItemTemplate.name).all()]
+            g.default_item_names = {name.casefold() for name in names}
+            g.default_item_tokens = {tokens for name in names if (tokens := default_name_tokens(name))}
+        tokens = default_name_tokens(item.name)
         return {
             'id': item.id,
             'name': item.name,
@@ -845,6 +850,8 @@ def create_app(config_overrides=None):
             'checked': item.checked,
             'version': item.version if item.version is not None else 1,
             'template_item_id': item.template_item_id,
+            'is_default': bool(item.template_item_id or item.name.casefold() in g.default_item_names or
+                               (tokens and tokens in g.default_item_tokens)),
             'photo_url': item.photo_url,
             'created_at': item.created_at.isoformat() if item.created_at else None,
         }

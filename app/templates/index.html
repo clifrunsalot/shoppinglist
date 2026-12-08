@@ -521,8 +521,16 @@
             </button>
             <!-- Info -->
             <div class="flex-1 min-w-0">
-              <p class="font-medium truncate transition-colors"
-                :class="item.checked ? 'line-through text-gray-400' : 'text-gray-800'" x-text="item.name"></p>
+              <div class="flex items-center gap-1.5">
+                <p class="font-medium truncate transition-colors"
+                  :class="item.checked ? 'line-through text-gray-400' : 'text-gray-800'" x-text="item.name"></p>
+                <template x-if="item.is_default ?? Boolean(item.template_item_id)">
+                  <svg data-testid="default-item-indicator" role="img" aria-label="On default list" title="On default list"
+                    class="h-4 w-4 flex-shrink-0 text-amber-500" viewBox="0 0 24 24" fill="currentColor">
+                    <path d="M12 2.5l2.93 5.94 6.56.95-4.75 4.63 1.12 6.54L12 17.47l-5.86 3.09 1.12-6.54-4.75-4.63 6.56-.95L12 2.5z" />
+                  </svg>
+                </template>
+              </div>
               <p class="text-xs text-gray-400 truncate mt-0.5" x-text="[item.quantity ? item.quantity + (item.unit ? ' - ' + item.unit : '') : '',
                            item.category].filter(Boolean).join(' · ')"></p>
             </div>
@@ -2212,6 +2220,7 @@
               this.defaultContributionName = saved.name;
               this.defaultContributionVersion = saved.version;
             } else {
+              this.applyOptimisticItemUpdate(itemId, { is_default: true });
               this.defaultContributionMessage = {
                 type: 'success',
                 text: payload.status === 'created'

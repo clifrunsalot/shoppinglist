@@ -676,6 +676,7 @@ def test_items_api_creates_and_lists_items(auth_client, app):
         'checked': False,
         'version': 1,
         'template_item_id': None,
+        'is_default': False,
         'photo_url': None,
         'created_at': response.get_json()['created_at'],
     }
@@ -685,6 +686,29 @@ def test_items_api_creates_and_lists_items(auth_client, app):
 
     assert list_response.status_code == 200
     assert list_response.get_json() == [response.get_json()]
+
+
+def test_item_default_indicator_uses_links_and_exact_default_name_matches(auth_client, auth_user, app):
+    with app.app_context():
+        template = DefaultItemTemplate(name='Green Beans')
+        db.session.add(template)
+        db.session.flush()
+        db.session.add_all([
+            Item(name='Beans, Green', user_id=auth_user['id']),
+            Item(name='Beans Greens', user_id=auth_user['id']),
+            Item(name='My favorite beans', user_id=auth_user['id'], template_item_id=template.id),
+        ])
+        db.session.commit()
+    items = {item['name']: item for item in auth_client.get('/api/items').get_json()}
+    assert items['Beans, Green']['is_default'] is True
+    assert items['Beans Greens']['is_default'] is False
+    assert items['My favorite beans']['is_default'] is True
+    changed = auth_client.patch(
+        f"/api/items/{items['Beans, Green']['id']}",
+        json={'name': 'Different item', 'version': items['Beans, Green']['version']},
+    )
+    assert changed.status_code == 200
+    assert changed.get_json()['is_default'] is False
 
 
 def test_items_api_rejects_missing_name(auth_client):
