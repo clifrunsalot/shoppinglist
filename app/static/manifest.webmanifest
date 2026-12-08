@@ -1,0 +1,9 @@
+{
+  "name": "Grocery List",
+  "short_name": "Groceries",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#f3f7f2",
+  "theme_color": "#16a34a"
+}

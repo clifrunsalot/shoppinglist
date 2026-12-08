@@ -7,6 +7,7 @@
   <meta name="theme-color" content="#16a34a" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <link rel="manifest" href="{{ url_for('static', filename='manifest.webmanifest') }}" />
   <title>Grocery List</title>
   <script src="https://cdn.tailwindcss.com/3.4.17"></script>
   <script defer src="https://cdn.jsdelivr.net/npm/alpinejs@3.15.12/dist/cdn.min.js" integrity="sha384-pb6hrQvo4s23cEUFtj0CZkzGE3jyK3pj26RIupXXxhSrrcUA/Cn0lZgcCrGH0t6L" crossorigin="anonymous"></script>
@@ -317,7 +318,7 @@
         <div class="text-[10px] uppercase tracking-[0.2em] opacity-70">Signed in</div>
         <div class="text-sm font-semibold max-w-[14rem] truncate">{{ current_user.email }}</div>
       </div>
-      <form method="post" action="{{ url_for('logout') }}">
+      <form method="post" action="{{ url_for('logout') }}" @submit.prevent="logoutAndClearOfflineShell($event)">
         <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
         <button type="submit" class="rounded-full border border-white/30 bg-white/10 px-3 py-1.5 text-xs font-semibold uppercase tracking-[0.2em] text-white transition hover:bg-white/20">
           Log out
@@ -329,6 +330,10 @@
       </div>
     </div>
   </header>
+
+  <div x-show="showOfflineStatus" x-cloak role="status" aria-live="polite"
+    class="flex-shrink-0 border-b border-amber-200 bg-amber-50 px-4 py-2 text-center text-sm font-medium text-amber-900"
+    x-text="offlineStatusText"></div>
 
   <!-- MIDDLE PANEL: scrollable item list -->
   <main class="flex-1 min-h-0 overflow-y-auto px-3 py-3 pb-28 sm:pb-32" @scroll.passive="dismissCollapsedSelection()">
@@ -985,6 +990,7 @@
 
   <script nonce="{{ csp_nonce }}">
     const initialTheme = {{ initial_theme|tojson }};
+    const offlineUserId = {{ current_user.id|tojson }};
 
     function groceryApp() {
       return {
@@ -1042,6 +1048,17 @@
         pendingItemSavePromises: {},
         hasLoadedItems: false,
         hasLoadedCategories: false,
+        offlineDbPromise: null,
+        offlineStorageAvailable: false,
+        offlineStorageError: false,
+        offlineStorageMessage: '',
+        offlineShellAvailable: false,
+        offlineShellChecked: false,
+        pendingOfflineCheckCount: 0,
+        connectionStatus: navigator.onLine ? 'online' : 'offline',
+        offlineListUnavailable: false,
+        offlineSyncError: '',
+        syncingOfflineChecks: false,
         storeSaveItemId: null,
         categorySaveItemId: null,
         storeRefreshTimer: null,
@@ -1146,6 +1163,47 @@
           return this.doneItemCount > 0;
         },
 
+        get showOfflineStatus() {
+          return this.connectionStatus !== 'online' || this.pendingOfflineCheckCount > 0 ||
+            this.offlineStorageError || !this.offlineShellAvailable || this.offlineListUnavailable;
+        },
+
+        get offlineStatusText() {
+          if (this.offlineStorageError) {
+            const reason = this.offlineStorageMessage ? ` (${this.offlineStorageMessage})` : '';
+            return `Offline saving is unavailable on this device${reason}. Keep this page open and reconnect to save changes.`;
+          }
+          if (this.offlineListUnavailable) {
+            return 'This list is not saved on this device yet. Reconnect to load it before shopping offline.';
+          }
+          if (this.connectionStatus === 'auth-required') {
+            return this.pendingOfflineCheckCount
+              ? `Sign in again when online to sync ${this.pendingOfflineCheckCount} saved change${this.pendingOfflineCheckCount === 1 ? '' : 's'}.`
+              : 'Sign in again when online to refresh this list.';
+          }
+          if (this.offlineSyncError) {
+            return `Could not sync saved changes: ${this.offlineSyncError}`;
+          }
+          if (this.connectionStatus === 'offline') {
+            return this.pendingOfflineCheckCount
+              ? `Offline — ${this.pendingOfflineCheckCount} change${this.pendingOfflineCheckCount === 1 ? '' : 's'} saved on this device.`
+              : 'Offline — showing the list saved on this device.';
+          }
+          if (this.connectionStatus === 'syncing') {
+            return 'Syncing saved changes…';
+          }
+          if (this.pendingOfflineCheckCount > 0) {
+            return `${this.pendingOfflineCheckCount} change${this.pendingOfflineCheckCount === 1 ? '' : 's'} saved on this device; waiting to sync.`;
+          }
+          if (!this.offlineShellChecked) {
+            return 'Offline screen is preparing. Keep this page open until it is ready.';
+          }
+          if (!this.offlineShellAvailable) {
+            return 'Offline app-shell caching is unavailable; keep this page open while offline.';
+          }
+          return '';
+        },
+
         get filteredItems() {
           let list = this.filterByActiveStore(this.items);
           list = this.filterByActiveButton(list);
@@ -1237,6 +1295,8 @@
           }
           syncKeyboard();
 
+          this.offlineDbPromise = this.openOfflineDatabase();
+          this.registerOfflineSupport();
           this.restoreActiveFilter();
           this.syncThemeColor();
           if (new URLSearchParams(window.location.search).get('settings') === '1') {
@@ -1253,6 +1313,16 @@
           window.addEventListener('focus', () => {
             this.refreshStoresSilently();
             this.silentlyRefreshItems();
+            this.syncOfflineChecks();
+          });
+          window.addEventListener('online', () => {
+            this.connectionStatus = 'syncing';
+            this.offlineSyncError = '';
+            this.fetchItems();
+            this.refreshStoresSilently();
+          });
+          window.addEventListener('offline', () => {
+            this.connectionStatus = 'offline';
           });
           document.addEventListener('visibilitychange', () => {
             if (document.hidden) {
@@ -1261,6 +1331,7 @@
             if (!document.hidden) {
               this.refreshStoresSilently();
               this.silentlyRefreshItems();
+              this.syncOfflineChecks();
             }
           });
           this.fetchStores();
@@ -2238,23 +2309,368 @@
           this.currentDate = now.toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' });
         },
 
+        async openOfflineDatabase() {
+          if (!window.indexedDB) {
+            this.offlineStorageError = true;
+            this.offlineStorageMessage = 'IndexedDB is not available';
+            return null;
+          }
+
+          return new Promise((resolve) => {
+            const request = window.indexedDB.open(`shopping-list-offline-${offlineUserId}`, 1);
+            request.onupgradeneeded = () => {
+              const database = request.result;
+              if (!database.objectStoreNames.contains('snapshots')) {
+                database.createObjectStore('snapshots', { keyPath: 'key' });
+              }
+              if (!database.objectStoreNames.contains('checks')) {
+                database.createObjectStore('checks', { keyPath: 'id' });
+              }
+            };
+            request.onsuccess = () => {
+              this.offlineStorageAvailable = true;
+              request.result.onversionchange = () => request.result.close();
+              resolve(request.result);
+            };
+            request.onerror = () => {
+              this.offlineStorageError = true;
+              this.offlineStorageMessage = request.error?.message || 'Could not open local storage';
+              resolve(null);
+            };
+            request.onblocked = () => {
+              this.offlineStorageError = true;
+              this.offlineStorageMessage = 'Local storage is blocked by another open app tab';
+              resolve(null);
+            };
+          });
+        },
+
+        async registerOfflineSupport() {
+          if (!('serviceWorker' in navigator) || !window.isSecureContext) {
+            this.offlineShellAvailable = false;
+            this.offlineShellChecked = true;
+            return;
+          }
+
+          try {
+            await navigator.serviceWorker.register('/service-worker.js', { scope: '/' });
+            await navigator.serviceWorker.ready;
+            if (!navigator.serviceWorker.controller) {
+              await new Promise((resolve) => {
+                navigator.serviceWorker.addEventListener('controllerchange', resolve, { once: true });
+                window.setTimeout(resolve, 3000);
+              });
+            }
+            if (!navigator.serviceWorker.controller) {
+              this.offlineShellAvailable = false;
+              this.offlineShellChecked = true;
+              return;
+            }
+            const response = await fetch('/', { headers: { Accept: 'text/html' } });
+            this.offlineShellAvailable = response.ok;
+            this.offlineShellChecked = true;
+          } catch (error) {
+            this.offlineShellAvailable = false;
+            this.offlineShellChecked = true;
+          }
+        },
+
+        async logoutAndClearOfflineShell(event) {
+          const form = event.currentTarget;
+          try {
+            if ('caches' in window) {
+              await window.caches.delete('shopping-list-shell-v1');
+            }
+          } catch (error) {
+            alert('Unable to safely clear the cached shopping list. Please try logging out again.');
+            return;
+          }
+          form.submit();
+        },
+
+        async readOfflineSnapshot(key) {
+          const database = await this.offlineDbPromise;
+          if (!database) {
+            return null;
+          }
+          return new Promise((resolve, reject) => {
+            const request = database.transaction('snapshots', 'readonly').objectStore('snapshots').get(key);
+            request.onsuccess = () => resolve(request.result?.value ?? null);
+            request.onerror = () => reject(request.error || new Error('Unable to read offline data.'));
+          });
+        },
+
+        async saveOfflineSnapshot(key, value) {
+          const database = await this.offlineDbPromise;
+          if (!database) {
+            throw new Error('Offline storage is unavailable.');
+          }
+          return new Promise((resolve, reject) => {
+            const transaction = database.transaction('snapshots', 'readwrite');
+            transaction.objectStore('snapshots').put({ key, value: JSON.parse(JSON.stringify(value)) });
+            transaction.oncomplete = resolve;
+            transaction.onerror = () => reject(transaction.error || new Error('Unable to save offline data.'));
+            transaction.onabort = () => reject(transaction.error || new Error('Unable to save offline data.'));
+          });
+        },
+
+        async saveOfflineSnapshotSafely(key, value) {
+          try {
+            await this.saveOfflineSnapshot(key, value);
+          } catch (error) {
+            this.offlineStorageError = true;
+            this.offlineStorageMessage = error.message;
+          }
+        },
+
+        async readOfflineChecks() {
+          const database = await this.offlineDbPromise;
+          if (!database) {
+            return [];
+          }
+          return new Promise((resolve, reject) => {
+            const request = database.transaction('checks', 'readonly').objectStore('checks').getAll();
+            request.onsuccess = () => resolve(request.result || []);
+            request.onerror = () => reject(request.error || new Error('Unable to read pending changes.'));
+          });
+        },
+
+        async persistOfflineCheck(item, checked) {
+          const database = await this.offlineDbPromise;
+          if (!database) {
+            throw new Error('Offline storage is unavailable.');
+          }
+          return new Promise((resolve, reject) => {
+            const transaction = database.transaction(['checks', 'snapshots'], 'readwrite');
+            const checks = transaction.objectStore('checks');
+            const existingRequest = checks.get(item.id);
+            existingRequest.onsuccess = () => {
+              const existing = existingRequest.result;
+              checks.put({
+                id: item.id,
+                checked,
+                version: existing?.version ?? item.version ?? 1,
+                revision: `${Date.now()}-${Math.random().toString(36).slice(2)}`,
+              });
+              transaction.objectStore('snapshots').put({
+                key: 'items',
+                value: JSON.parse(JSON.stringify(this.items)),
+              });
+            };
+            transaction.oncomplete = resolve;
+            transaction.onerror = () => reject(transaction.error || new Error('Unable to save the item change.'));
+            transaction.onabort = () => reject(transaction.error || new Error('Unable to save the item change.'));
+          });
+        },
+
+        async removeOfflineCheckIfCurrent(entry) {
+          const database = await this.offlineDbPromise;
+          if (!database) {
+            return false;
+          }
+          return new Promise((resolve, reject) => {
+            const transaction = database.transaction('checks', 'readwrite');
+            const checks = transaction.objectStore('checks');
+            const request = checks.get(entry.id);
+            let removed = false;
+            request.onsuccess = () => {
+              if (request.result?.revision === entry.revision) {
+                checks.delete(entry.id);
+                removed = true;
+              }
+            };
+            transaction.oncomplete = () => resolve(removed);
+            transaction.onerror = () => reject(transaction.error || new Error('Unable to clear a synced change.'));
+            transaction.onabort = () => reject(transaction.error || new Error('Unable to clear a synced change.'));
+          });
+        },
+
+        async applyQueuedOfflineChecks(items) {
+          const checks = await this.readOfflineChecks();
+          const checksById = new Map(checks.map(entry => [entry.id, entry]));
+          this.pendingOfflineCheckCount = checks.length;
+          return items.map(item => checksById.has(item.id)
+            ? { ...item, checked: checksById.get(item.id).checked }
+            : item);
+        },
+
+        async refreshOfflineCheckCount() {
+          try {
+            this.pendingOfflineCheckCount = (await this.readOfflineChecks()).length;
+          } catch (error) {
+            this.offlineStorageError = true;
+            this.offlineStorageMessage = error.message;
+          }
+        },
+
+        async syncOfflineChecks() {
+          if (this.syncingOfflineChecks || !navigator.onLine) {
+            return;
+          }
+
+          let checks;
+          try {
+            checks = await this.readOfflineChecks();
+          } catch (error) {
+            this.offlineStorageError = true;
+            this.offlineStorageMessage = error.message;
+            return;
+          }
+          this.pendingOfflineCheckCount = checks.length;
+          if (!checks.length) {
+            if (this.connectionStatus !== 'auth-required') this.connectionStatus = 'online';
+            return;
+          }
+
+          this.syncingOfflineChecks = true;
+          this.connectionStatus = 'syncing';
+          this.offlineSyncError = '';
+          try {
+            for (const entry of checks) {
+              let updated;
+              try {
+                updated = await this.requestJson(`/api/items/${entry.id}`, {
+                  method: 'PATCH',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({ checked: entry.checked, version: entry.version }),
+                }, 'Unable to sync item check.');
+              } catch (error) {
+                if (error.status === 401) {
+                  this.connectionStatus = 'auth-required';
+                  break;
+                }
+                if (error.status === 409 && error.responsePayload?.current) {
+                  const current = error.responsePayload.current;
+                  if (current.checked === entry.checked) {
+                    updated = current;
+                  } else {
+                    try {
+                      updated = await this.requestJson(`/api/items/${entry.id}`, {
+                        method: 'PATCH',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ checked: entry.checked, version: current.version }),
+                      }, 'Unable to sync item check.');
+                    } catch (retryError) {
+                      if (retryError.status === 401) {
+                        this.connectionStatus = 'auth-required';
+                      } else if (retryError.status === 409 && retryError.responsePayload?.current?.checked === entry.checked) {
+                        updated = retryError.responsePayload.current;
+                      } else {
+                        this.connectionStatus = retryError.status === undefined || retryError.status >= 500
+                          ? 'offline'
+                          : 'sync-error';
+                        this.offlineSyncError = retryError.message;
+                      }
+                    }
+                  }
+                } else {
+                  this.connectionStatus = error.status === undefined || error.status >= 500
+                    ? 'offline'
+                    : 'sync-error';
+                  this.offlineSyncError = error.message;
+                }
+              }
+
+              if (!updated) {
+                break;
+              }
+
+              this.replaceItemInState(updated);
+              const removed = await this.removeOfflineCheckIfCurrent(entry);
+              if (!removed) {
+                const latest = (await this.readOfflineChecks()).find(check => check.id === entry.id);
+                if (latest) {
+                  this.applyOptimisticItemUpdate(entry.id, { checked: latest.checked });
+                }
+              }
+              await this.saveOfflineSnapshotSafely('items', this.items);
+              await this.refreshOfflineCheckCount();
+            }
+          } catch (error) {
+            this.offlineStorageError = true;
+            this.offlineStorageMessage = error.message;
+            this.connectionStatus = 'sync-error';
+            this.offlineSyncError = error.message;
+          } finally {
+            this.syncingOfflineChecks = false;
+          }
+
+          await this.refreshOfflineCheckCount();
+          if (this.pendingOfflineCheckCount === 0 && this.connectionStatus !== 'auth-required') {
+            this.connectionStatus = 'online';
+            this.offlineSyncError = '';
+          } else if (this.pendingOfflineCheckCount > 0 && this.connectionStatus === 'syncing') {
+            this.connectionStatus = 'pending';
+          }
+        },
+
         async fetchItems() {
-          this.items = await this.requestJson('/api/items', {}, 'Unable to load items.');
-          this.hasLoadedItems = true;
-          this.syncActiveFilter();
+          await this.offlineDbPromise;
+          try {
+            const serverItems = await this.requestJson('/api/items', {}, 'Unable to load items.');
+            this.connectionStatus = 'online';
+            this.offlineListUnavailable = false;
+            await this.saveOfflineSnapshotSafely('items', serverItems);
+            this.items = await this.applyQueuedOfflineChecks(serverItems);
+            this.hasLoadedItems = true;
+            this.syncActiveFilter();
+            await this.syncOfflineChecks();
+          } catch (error) {
+            this.connectionStatus = error.status === 401 ? 'auth-required' : 'offline';
+            try {
+              const cachedItems = await this.readOfflineSnapshot('items');
+              if (Array.isArray(cachedItems)) {
+                this.items = await this.applyQueuedOfflineChecks(cachedItems);
+                this.hasLoadedItems = true;
+                this.offlineListUnavailable = false;
+                this.syncActiveFilter();
+                return;
+              }
+            } catch (storageError) {
+              this.offlineStorageError = true;
+              this.offlineStorageMessage = storageError.message;
+            }
+            this.offlineListUnavailable = true;
+            this.hasLoadedItems = true;
+          }
         },
 
         async fetchStores() {
-          this.stores = await this.requestJson('/api/stores', {}, 'Unable to load stores.');
-          if (this.activeStoreFilterId !== null && !this.stores.some(store => store.id === this.activeStoreFilterId)) {
-            this.activeStoreFilterId = null;
+          await this.offlineDbPromise;
+          try {
+            this.stores = await this.requestJson('/api/stores', {}, 'Unable to load stores.');
+            await this.saveOfflineSnapshotSafely('stores', this.stores);
+            if (this.activeStoreFilterId !== null && !this.stores.some(store => store.id === this.activeStoreFilterId)) {
+              this.activeStoreFilterId = null;
+            }
+          } catch (error) {
+            try {
+              const cachedStores = await this.readOfflineSnapshot('stores');
+              if (Array.isArray(cachedStores)) this.stores = cachedStores;
+            } catch (storageError) {
+              this.offlineStorageError = true;
+              this.offlineStorageMessage = storageError.message;
+            }
           }
         },
 
         async fetchCategories() {
-          this.categories = await this.requestJson('/api/categories', {}, 'Unable to load categories.');
-          this.hasLoadedCategories = true;
-          this.syncActiveFilter();
+          await this.offlineDbPromise;
+          try {
+            this.categories = await this.requestJson('/api/categories', {}, 'Unable to load categories.');
+            await this.saveOfflineSnapshotSafely('categories', this.categories);
+            this.hasLoadedCategories = true;
+            this.syncActiveFilter();
+          } catch (error) {
+            try {
+              const cachedCategories = await this.readOfflineSnapshot('categories');
+              if (Array.isArray(cachedCategories)) this.categories = cachedCategories;
+            } catch (storageError) {
+              this.offlineStorageError = true;
+              this.offlineStorageMessage = storageError.message;
+            }
+            this.hasLoadedCategories = true;
+          }
         },
 
         async refreshStoresSilently() {
@@ -2268,18 +2684,23 @@
         async silentlyRefreshItems() {
           try {
             const freshItems = await this.requestJson('/api/items', {}, '');
+            this.connectionStatus = 'online';
+            this.offlineListUnavailable = false;
             const pendingDeleteId = this.pendingDelete?.itemId ?? null;
             const filteredFreshItems = pendingDeleteId == null
               ? freshItems
               : freshItems.filter(item => item.id !== pendingDeleteId);
-            const freshById = new Map(filteredFreshItems.map(item => [item.id, item]));
+            const preservedItems = await this.applyQueuedOfflineChecks(filteredFreshItems);
+            const freshById = new Map(preservedItems.map(item => [item.id, item]));
             this.items = this.items.map(item => freshById.get(item.id) ?? item);
-            for (const fresh of filteredFreshItems) {
+            for (const fresh of preservedItems) {
               if (!this.items.some(i => i.id === fresh.id)) {
                 this.items.push(fresh);
               }
             }
             this.items = this.items.filter(item => freshById.has(item.id));
+            await this.saveOfflineSnapshotSafely('items', this.items);
+            await this.syncOfflineChecks();
             if (this.selectedItem && this.panelOpen && this.panelMode === 'detail') {
               const fresh = freshById.get(this.selectedItem.id);
               if (fresh && fresh.version !== this.selectedItem.version) {
@@ -2293,7 +2714,12 @@
               }
             }
           } catch (err) {
-            // Swallow errors — silent poll; stale display is acceptable.
+            if (err.status === 401) {
+              this.connectionStatus = 'auth-required';
+              this.syncOfflineChecks();
+            } else if (err.status === undefined || err.status >= 500) {
+              this.connectionStatus = 'offline';
+            }
           }
         },
 
@@ -2576,7 +3002,25 @@
         },
 
         async toggleChecked(item) {
-          this.stageItemChanges(item.id, { checked: !item.checked }, { immediate: true });
+          const previousItem = this.getItemStateSnapshot(item.id);
+          if (!previousItem) {
+            return;
+          }
+
+          const checked = !previousItem.checked;
+          this.applyOptimisticItemUpdate(item.id, { checked });
+          try {
+            await this.persistOfflineCheck(previousItem, checked);
+            await this.refreshOfflineCheckCount();
+            await this.syncOfflineChecks();
+          } catch (error) {
+            this.restoreItem(previousItem);
+            this.offlineStorageError = true;
+            this.offlineStorageMessage = error.message;
+            this.connectionStatus = 'storage-error';
+            this.offlineSyncError = error.message;
+            alert('This change could not be saved on the device. Reconnect and try again.');
+          }
         },
 
         availableDefaultItems() {

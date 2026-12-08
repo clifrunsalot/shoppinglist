@@ -86,6 +86,15 @@ Authentication
 - JSON API routes return `401` with `{"error": "authentication required"}` when the session is missing.
 - Items and stores are user-owned, so each authenticated user sees only their own data.
 
+Offline shopping
+
+- Open the grocery list online before shopping so the app shell and list are saved on the device.
+- While offline, item check/uncheck actions are saved locally in browser storage and shown as pending until the server confirms them.
+- Pending checks sync when the app is open and the service becomes reachable, including when the page regains focus or is reopened. iOS may suspend a closed browser app, so background sync is not guaranteed to run immediately.
+- If another device changed an item while this device was offline, the last check/uncheck action made on this device is retried against the latest item version.
+- Offline support currently covers the loaded shopping list and check/uncheck actions; other changes and features still require a connection.
+- Device/browser storage can be cleared or evicted. The server remains the source of truth, so do not treat an unsynced local change as backed up until the app reports sync complete.
+
 Administration and defaults
 
 - Administrators can open `/admin` to approve users, deactivate/reactivate accounts, generate temporary passwords, edit the default grocery list, and review the audit log.

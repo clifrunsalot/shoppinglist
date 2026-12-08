@@ -1076,6 +1076,17 @@ def create_app(config_overrides=None):
     def healthz():
         return jsonify({'status': 'ok'})
 
+    @app.route('/service-worker.js')
+    def service_worker():
+        response = app.send_static_file('service-worker.js')
+        response.headers['Service-Worker-Allowed'] = '/'
+        response.headers['Cache-Control'] = 'no-cache'
+        response.headers['Content-Security-Policy'] = (
+            "default-src 'self'; "
+            "connect-src 'self' https://cdn.tailwindcss.com https://cdn.jsdelivr.net"
+        )
+        return response
+
     @app.route('/login', methods=['GET', 'POST'])
     @limiter.limit('10 per minute', methods=['POST'])
     def login():
@@ -1765,19 +1776,22 @@ def create_app(config_overrides=None):
     @app.after_request
     def apply_security_headers(response):
         nonce = g.get('csp_nonce', '')
-        response.headers['Content-Security-Policy'] = (
-            f"default-src 'none'; "
-            f"script-src 'nonce-{nonce}' 'unsafe-eval' "
-            f"https://cdn.tailwindcss.com https://cdn.jsdelivr.net; "
-            f"style-src 'unsafe-inline'; "
-            f"connect-src 'self'; "
-            f"img-src 'self' data:; "
-            f"font-src 'self'; "
-            f"base-uri 'self'; "
-            f"form-action 'self'; "
-            f"frame-ancestors 'none'; "
-            f"object-src 'none'"
-        )
+        if request.endpoint != 'service_worker':
+            response.headers['Content-Security-Policy'] = (
+                f"default-src 'none'; "
+                f"script-src 'nonce-{nonce}' 'unsafe-eval' "
+                f"https://cdn.tailwindcss.com https://cdn.jsdelivr.net; "
+                f"style-src 'unsafe-inline'; "
+                f"connect-src 'self'; "
+                f"worker-src 'self'; "
+                f"manifest-src 'self'; "
+                f"img-src 'self' data:; "
+                f"font-src 'self'; "
+                f"base-uri 'self'; "
+                f"form-action 'self'; "
+                f"frame-ancestors 'none'; "
+                f"object-src 'none'"
+            )
         response.headers['X-Content-Type-Options'] = 'nosniff'
         response.headers['X-Frame-Options'] = 'DENY'
         response.headers['Referrer-Policy'] = 'same-origin'

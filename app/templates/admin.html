@@ -676,9 +676,21 @@
     }
 
     if (logoutForm && logoutButton) {
-      logoutForm.addEventListener('submit', () => {
+      logoutForm.addEventListener('submit', async (event) => {
+        event.preventDefault();
         logoutButton.disabled = true;
         logoutButton.textContent = 'Signing Out...';
+        try {
+          if ('caches' in window) {
+            await window.caches.delete('shopping-list-shell-v1');
+          }
+        } catch (error) {
+          logoutButton.disabled = false;
+          logoutButton.textContent = 'Log out';
+          window.alert('Unable to safely clear the cached shopping list. Please try logging out again.');
+          return;
+        }
+        logoutForm.submit();
       });
     }
 
