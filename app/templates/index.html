@@ -2601,6 +2601,7 @@
 
         async logoutAndClearOfflineShell(event) {
           const form = event.currentTarget;
+          if (!confirm('Log out of your account?')) return;
           try {
             if ('caches' in window) {
               await window.caches.delete('shopping-list-shell-v1');

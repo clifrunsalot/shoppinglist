@@ -257,6 +257,13 @@ def test_checked_state_survives_offline_reload_and_syncs(
         assert item.checked is True
         assert item.name == 'Fresh Apples'
 
+    page.once('dialog', lambda dialog: dialog.dismiss())
+    page.locator('form[action="/logout"] button').click()
+    expect(page).to_have_url(f'{live_server}/')
+    assert page.evaluate(
+        "caches.keys().then(names => names.includes('shopping-list-shell-v1'))"
+    )
+    page.once('dialog', lambda dialog: dialog.accept())
     page.locator('form[action="/logout"] button').click()
     expect(page).to_have_url(f'{live_server}/login')
     assert page.evaluate(

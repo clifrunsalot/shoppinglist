@@ -31,6 +31,17 @@ Notes
 - The app requires a real `SECRET_KEY` in every environment. Set `SESSION_COOKIE_SECURE=true` when running behind HTTPS.
 - If your cloud provider gives you a single `DATABASE_URL`, the app prefers that over the individual `DB_*` variables.
 
+Updating a running app
+
+Apply schema migrations before restarting code that uses new database fields:
+
+```bash
+docker-compose run --rm web flask db upgrade
+docker-compose restart web
+```
+
+Refresh the browser after restarting to load the updated interface. If dependencies or the Docker image changed, rebuild with `docker-compose up -d --build web` instead.
+
 Testing
 
 The repository includes a small pytest suite for the Flask API and price parsing helpers. The tests create a temporary SQLite database through the app factory, so they do not require Docker Compose or a running Postgres container.
@@ -57,10 +68,16 @@ python -m pytest tests/test_ui_store_persistence.py
 Purchase history
 
 - Check purchased items, then use **Confirm Purchases** in the header at the end of each store visit. The active store filter limits capture to that store's unrecorded checked items.
+- With **All stores** selected, capture includes all unrecorded checked items. Category and text-search filters do not limit capture.
 - The confirmation dialog shows item names and an **Undo** button that unchecks and excludes an item. Set the store and price in Item Details before confirming; history snapshots keep the current values.
+- **Close** leaves the remaining items unrecorded. **Record Purchases** is disabled if every item has been undone.
 - Recorded items remain checked and display a green receipt icon. Uncheck and check again to record a new purchase cycle.
 - **Import Most Purchased** in Settings adds missing items confirmed on at least two distinct local purchase dates. Existing items are preserved; same-day confirmations do not increase the qualifying date count.
-- Confirmation requires connectivity. Lost-response retries reuse the saved capture request to avoid recording purchases twice.
+- One distinct date does not qualify; two or three distinct dates do. The threshold is based on dates, not the number of store visits or checkbox changes.
+- History is shared within the household. Items are grouped by default-template identity when linked, otherwise by normalized name; changing stores does not create a separate most-purchased item.
+- Each confirmation stores immutable snapshots of item attributes, including name, quantity, unit, category, price, store ID/name, photo reference, original creation time, sort order, checked state, and source IDs/version. The batch records the confirming user, UTC timestamp, and local purchase date derived from the confirming device's timezone offset.
+- Editing or deleting the current item does not change its history. Imports use the latest snapshot for each qualifying item, add it unchecked, and skip existing matches by template or normalized name without overwriting their details. Missing stores/templates are not recreated.
+- Confirmation requires connectivity and synchronized edits. Lost-response retries use **Retry Purchase Confirmation** and reuse the saved capture request to avoid recording purchases twice. Undo is disabled during a saved-request retry because the capture may already have succeeded.
 
 Apply the purchase-history schema migration before running the updated app:
 
@@ -68,11 +85,13 @@ Apply the purchase-history schema migration before running the updated app:
 docker-compose run --rm web flask db upgrade
 ```
 
+Back up the full database before a downgrade: reversing the purchase-history migration drops its history tables and the current purchase markers.
+
 Focused purchase-history regressions:
 
 ```bash
 python -m pytest tests/test_main.py tests/test_ui_store_persistence.py -k 'purchase'
-python -m pytest tests/test_offline_support.py -k 'checked_state_survives_offline_reload_and_syncs'
+python -m pytest tests/test_ui_store_persistence.py tests/test_offline_support.py -k 'header_compacts or purchased_cycle_reset or checked_state_survives_offline_reload_and_syncs'
 ```
 
 To generate coverage output, run:
@@ -95,9 +114,14 @@ The current tests cover:
 - `/api/stores` duplicate-name protection
 - clearing `store_id` references when a store is deleted
 - browser-level persistence of store selection when switching between items
+- purchase snapshots, per-store captures, retry safety, and checked-cycle resets
+- most-purchased qualification over one, two, and three distinct days, including same-day exclusions and duplicate-safe imports
+- mobile header sizing, accessible cart logout, confirmation cancellation, and offline-cache preservation
 
 Authentication
 
+- The cart icon at the top-left of the grocery list is the **Log out** control. It has an accessible label and tooltip, and asks for confirmation before signing out. Cancel leaves the session and cached offline list unchanged.
+- On mobile, the compact header places purchase controls beside the title, with the account email and clock below. The redundant **Signed in** label and standalone logout button have been removed.
 - The login page now includes a self-signup request form.
 - Pending users cannot sign in until an administrator approves the request.
 - Administrators can approve users from the in-app admin dashboard and generate a temporary password.
@@ -105,7 +129,12 @@ Authentication
 - The login page is served at `/login`.
 - HTML routes redirect unauthenticated users to the login page.
 - JSON API routes return `401` with `{"error": "authentication required"}` when the session is missing.
-- Items and stores are user-owned, so each authenticated user sees only their own data.
+- Items, stores, and purchase history are scoped to the current household. Members share their household's list; other households cannot access it.
+
+User Guide
+
+- Open **Help & User Guide** from Settings. **Search guide topics** filters topic titles and descriptions without leaving the page and automatically expands matching topics.
+- Search ignores case and extra whitespace. **Clear** or Escape restores all topics and their previous expanded state; an empty-results message appears when nothing matches.
 
 Offline shopping
 
@@ -124,7 +153,7 @@ Administration and defaults
 - New users receive a copied personal grocery list and default stores when their account is approved or created by the CLI.
 - Users can edit their copied items and stores freely after approval.
 - Users can choose their own theme from the main grocery list UI. Administrators set only the default theme for new accounts.
-- Any signed-in user can select an item in the shopping view and choose **Add to default list**.
+- A signed-in user can select an item that is not already on the default list and choose **Add to default list** in Item Details. The action is hidden for default items and disappears after a successful contribution or selection of an existing default; feedback remains visible.
   The app reports existing defaults by name, ignoring case, punctuation, and word order.
   Close spelling matches are offered for review: choose an existing default, cancel, or explicitly add a distinct item.
   Shared words allow broader spelling suggestions, such as **ice brick** versus **ice block**;

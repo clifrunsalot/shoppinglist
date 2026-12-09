@@ -38,6 +38,7 @@ Safety Backup Commands
 Routine Backup Commands
 - Run these nightly or before risky admin edits.
 - Full database backups include database-stored photos. Defaults-only exports contain photo URLs but not the `item_photos` data; keep a full backup as well. Back up `app/static/uploads/items` separately while legacy file-based photos remain.
+- Purchase history (`purchase_batches` and `purchase_snapshots`) and current items' `purchased_at` markers are included in full database backups, not defaults-only exports. Use a full backup to recover purchase history and most-purchased eligibility.
 
 Script shortcuts
 1. Backup defaults quickly:
@@ -59,10 +60,10 @@ Full Database Restore
    docker-compose stop web
 2. Restore dump file (replace with your filename):
    cat backups/full/appdb-YYYYMMDD-HHMMSS.dump | docker-compose exec -T db pg_restore -U "$DB_USER" -d "$DB_NAME" --clean --if-exists --no-owner --no-privileges
-3. Start app:
-   docker-compose start web
-4. Apply migrations (safe to run after restore):
+3. Apply migrations before starting the updated app:
    docker-compose run --rm web flask db upgrade
+4. Start app:
+   docker-compose start web
 
 Defaults-Only Restore
 - Use this when only default templates are corrupted.
@@ -73,10 +74,10 @@ Defaults-Only Restore
    docker-compose exec -T db psql -U "$DB_USER" -d "$DB_NAME" -c "TRUNCATE TABLE default_item_templates, default_store_templates, default_category_templates RESTART IDENTITY CASCADE;"
 3. Import defaults snapshot (replace filename):
    cat backups/defaults/default-templates-YYYYMMDD-HHMMSS.sql | docker-compose exec -T db psql -U "$DB_USER" -d "$DB_NAME"
-4. Start app:
-   docker-compose start web
-5. Apply migrations (safe to run):
+4. Apply migrations before starting the updated app:
    docker-compose run --rm web flask db upgrade
+5. Start app:
+   docker-compose start web
 
 Post-Restore Verification
 1. Sign in with an admin account.
@@ -90,6 +91,9 @@ Post-Restore Verification
    - Sign in as regular user
    - Load list
    - Add and update one item
+   - Check an item and confirm its purchase; verify the green receipt icon
+   - Check that Import Most Purchased preserves existing items and imports only items with at least two distinct recorded purchase dates
+   - Tap the cart icon and cancel logout; verify that the list remains accessible
 6. Check logs for errors:
    docker-compose logs --tail=200 web
 
@@ -98,7 +102,9 @@ Rollback Plan
    docker-compose stop web
 2. Restore the pre-restore safety full backup:
    cat backups/full/pre-restore-YYYYMMDD-HHMMSS.dump | docker-compose exec -T db pg_restore -U "$DB_USER" -d "$DB_NAME" --clean --if-exists --no-owner --no-privileges
-3. Start web and re-run verification:
+3. Apply migrations required by the deployed app before starting it:
+   docker-compose run --rm web flask db upgrade
+4. Start web and re-run verification:
    docker-compose start web
 
 Operational Cadence (Small App)
@@ -120,6 +126,7 @@ Cloud-Hosted Variant (When Using DATABASE_URL)
    psql "$DATABASE_URL" < backups/defaults/default-templates-YYYYMMDD-HHMMSS.sql
 
 Notes
+- Downgrading the purchase-history migration deletes the history tables and current purchase markers. Take a full backup before downgrading.
 - Seed SQL in db/init/init.sql only runs when the db_data volume is first created.
 - .env.example defaults are DB_USER=devuser and DB_NAME=appdb, but this runbook intentionally reads real values from .env each time.
 - Forcing re-seed from init.sql requires volume recreation:

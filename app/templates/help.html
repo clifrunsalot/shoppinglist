@@ -62,7 +62,17 @@
     <!-- Intro -->
     <section>
       <h2 class="text-2xl font-bold text-slate-900 mb-2">Grocery List — User Guide</h2>
-      <p class="text-sm leading-6 text-slate-500">This guide covers everything you need to manage your personal grocery list. Use the sections below to find answers quickly.</p>
+      <p class="text-sm leading-6 text-slate-500">This guide covers your household grocery list, purchase history, and settings. On mobile, the compact header puts purchase controls beside the title, with your email and clock below. The cart icon is the Log out control; there is no separate Signed in label or logout button.</p>
+      <div id="guide-search" role="search" class="mt-4 hidden">
+        <label for="guide-search-input" class="mb-1 block text-sm font-semibold text-slate-700">Search guide topics</label>
+        <div class="flex items-center gap-2">
+          <input id="guide-search-input" type="search" placeholder="Search topics, e.g. purchases or password"
+            aria-describedby="guide-search-status" class="min-w-0 flex-1 rounded-xl border border-gray-300 bg-white px-3 py-2 text-sm" />
+          <button id="guide-search-clear" type="button" disabled class="min-h-11 rounded-xl border border-gray-300 bg-white px-3 text-sm font-medium disabled:opacity-40">Clear</button>
+        </div>
+        <p id="guide-search-status" role="status" aria-live="polite" class="mt-2 text-xs text-slate-500"></p>
+      </div>
+      <p id="guide-no-results" hidden class="mt-4 rounded-xl border border-gray-200 bg-white p-4 text-sm text-slate-600">No topics found. Try another search.</p>
     </section>
 
     <!-- Managing your list -->
@@ -105,9 +115,10 @@
             <p>Tap anywhere on an item row (not the checkbox or delete button) to select it. A <strong>Details</strong> button appears in the bottom-right corner — tap it to open the detail panel.</p>
             <p>The panel has two tabs:</p>
             <ul class="list-disc pl-5 space-y-1">
-              <li><strong>Details</strong> — edit name, quantity, and unit. Changes save automatically a moment after you stop typing.</li>
-              <li><strong>Advanced</strong> — change category, store assignment, and price. These save as soon as you change the selection.</li>
+              <li><strong>Detail</strong> — edit name, price, quantity, unit, category, and store. Changes save automatically as you edit or leave a field.</li>
+              <li><strong>Advanced</strong> — view the item's identifier.</li>
             </ul>
+            <p>A star beside an item's name means it is on the default list. <strong>Add to default list</strong> is available only for items not already on that list. It disappears after adding or linking the item to a default, while the result message remains visible.</p>
           </div>
         </details>
 
@@ -117,7 +128,7 @@
             <svg class="chevron h-4 w-4 flex-shrink-0 text-gray-400" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9 5l7 7-7 7"/></svg>
           </summary>
           <div class="px-5 pb-5 pt-2 text-sm leading-6 text-slate-600 space-y-2">
-            <p>Tap the <strong>✕</strong> button on the right side of any item row. The item is removed immediately. Deletion is permanent — there is no undo.</p>
+            <p>Tap <strong>Delete</strong> on an item row, or swipe to reveal the delete action on mobile. An <strong>Undo</strong> message lets you restore the item briefly before deletion is committed. Deleting the current item does not delete its recorded purchase history.</p>
             <p>Deleting all your items will leave the list empty. Refreshing the page will <em>not</em> restore deleted items automatically. Use <strong>Import Default Items</strong> in Settings if you want to start fresh from the default list.</p>
           </div>
         </details>
@@ -131,8 +142,12 @@
       <div class="rounded-2xl bg-white/85 px-5 py-4 text-sm leading-6 text-slate-600 shadow-sm space-y-2">
         <p>Checking an item marks it done, but does not record a purchase. At the end of a store visit, tap <strong>Confirm Purchases</strong> in the header. The active store filter determines which unrecorded checked items are included; category and search filters do not limit capture.</p>
         <p>Review the item names, then tap <strong>Record Purchases</strong>. Tap <strong>Undo</strong> beside an item to uncheck it and remove it from this confirmation. Update store or price in Item Details before opening the dialog; each capture saves the item's current details and purchase timestamp. Confirmation requires an internet connection. Undo is disabled when retrying a saved confirmation that may already have been recorded.</p>
+        <p><strong>Close</strong> dismisses the dialog without recording the remaining items. If you undo every item, <strong>Record Purchases</strong> is disabled. With <strong>All stores</strong> selected, all unrecorded checked items are included.</p>
         <p>Items stay checked. A green receipt icon means <strong>Purchase recorded</strong>, and those items are excluded from later confirmations. Uncheck and check an item again to start a new purchase cycle.</p>
-        <p>Use <strong>Import Most Purchased</strong> in Settings to add items confirmed on at least two different local purchase dates. Purchases at different stores are grouped by item, and multiple purchases on one date count as one qualifying date. Missing items use their latest purchase details; existing items are never overwritten or duplicated. History is shared within your household and remains after a list item is deleted.</p>
+        <p>Each capture keeps a snapshot of the item's name, quantity, unit, category, price, store, photo, and other item attributes. Timestamps are stored in UTC, but the confirming device's local date determines qualification. Later edits or deletion do not change the snapshot.</p>
+        <p>Use <strong>Import Most Purchased</strong> in Settings to add items confirmed on at least two different local purchase dates: one date does not qualify; two or three dates do. Purchases at different stores are grouped by default-item identity when linked, otherwise by normalized name. Multiple purchases on one date count as one qualifying date, not multiple dates.</p>
+        <p>Missing items use their latest purchase details and are added unchecked. Existing items, including items imported from defaults, are never overwritten or duplicated. Deleted stores or defaults are not recreated. History is shared within your household and remains after a list item is deleted.</p>
+        <p>If a confirmation response is lost, use <strong>Retry Purchase Confirmation</strong>. The saved request is retried without recording the same purchase twice. Wait for pending edits to synchronize before confirming purchases.</p>
       </div>
     </section>
 
@@ -245,7 +260,7 @@
             <svg class="chevron h-4 w-4 flex-shrink-0 text-gray-400" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9 5l7 7-7 7"/></svg>
           </summary>
           <div class="px-5 pb-5 pt-2 text-sm leading-6 text-slate-600">
-            <p>Tap the <strong>cart icon</strong> at the top-left of the header to log out. The icon's tooltip and accessible label say <strong>Log out</strong>. You will be taken back to the sign-in page. Your list is private and only visible when you are signed in.</p>
+            <p>Tap the <strong>cart icon</strong> at the top-left of the header to log out. The icon's tooltip and accessible label say <strong>Log out</strong>. A confirmation dialog asks <strong>Log out of your account?</strong> Cancel keeps you signed in and preserves the cached offline list; confirming takes you back to the sign-in page and clears that cache.</p>
           </div>
         </details>
 
@@ -255,7 +270,7 @@
             <svg class="chevron h-4 w-4 flex-shrink-0 text-gray-400" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9 5l7 7-7 7"/></svg>
           </summary>
           <div class="px-5 pb-5 pt-2 text-sm leading-6 text-slate-600">
-            <p>Yes. Each account has its own isolated list. Other users cannot see your items, stores, or prices. Administrators can manage the shared default templates and category/store options, but cannot view or modify your personal list items.</p>
+            <p>Your list and purchase history are shared with members of your household, not with other households. Members can see the household's items, stores, and prices. Administrators manage shared default templates and category/store options; ordinary list access remains household-scoped.</p>
           </div>
         </details>
 
@@ -273,6 +288,70 @@
     </section>
 
   </main>
+
+  <script nonce="{{ csp_nonce }}">
+    const searchInput = document.getElementById('guide-search-input');
+    const clearSearch = document.getElementById('guide-search-clear');
+    const searchStatus = document.getElementById('guide-search-status');
+    const noResults = document.getElementById('guide-no-results');
+    const normalizeSearch = text => text.toLowerCase().replace(/\s+/g, ' ').trim();
+    const guideSections = [...document.querySelectorAll('main section')]
+      .filter(section => section.querySelector('h3'))
+      .map(section => ({
+        element: section,
+        heading: normalizeSearch(section.querySelector('h3').textContent),
+        topics: [...section.querySelectorAll('details')].map(topic => ({
+          element: topic, text: normalizeSearch(topic.textContent), wasOpen: topic.open,
+        })),
+        text: normalizeSearch(section.textContent),
+      }));
+    let searching = false;
+
+    function filterGuideTopics() {
+      const query = normalizeSearch(searchInput.value);
+      let matches = 0;
+      for (const section of guideSections) {
+        if (section.topics.length) {
+          let sectionMatches = 0;
+          for (const topic of section.topics) {
+            if (query && !searching) topic.wasOpen = topic.element.open;
+            const matchesQuery = !query || section.heading.includes(query) || topic.text.includes(query);
+            topic.element.hidden = !matchesQuery;
+            if (query) topic.element.open = matchesQuery;
+            else if (searching) topic.element.open = topic.wasOpen;
+            if (matchesQuery) sectionMatches++;
+          }
+          section.element.hidden = sectionMatches === 0;
+          matches += sectionMatches;
+        } else {
+          const matchesQuery = !query || section.text.includes(query);
+          section.element.hidden = !matchesQuery;
+          if (matchesQuery) matches++;
+        }
+      }
+      searching = Boolean(query);
+      clearSearch.disabled = searchInput.value.length === 0;
+      noResults.hidden = matches !== 0;
+      searchStatus.textContent = `${matches} topic${matches === 1 ? '' : 's'} shown.`;
+    }
+
+    function resetGuideSearch() {
+      searchInput.value = '';
+      filterGuideTopics();
+      searchInput.focus();
+    }
+
+    searchInput.addEventListener('input', filterGuideTopics);
+    searchInput.addEventListener('keydown', event => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        resetGuideSearch();
+      }
+    });
+    clearSearch.addEventListener('click', resetGuideSearch);
+    filterGuideTopics();
+    document.getElementById('guide-search').classList.remove('hidden');
+  </script>
 
 </body>
 </html>

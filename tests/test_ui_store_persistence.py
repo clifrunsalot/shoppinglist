@@ -17,6 +17,51 @@ def open_settings(page):
     page.get_by_role('heading', name='Settings').wait_for()
 
 
+@pytest.mark.parametrize('width', [390, 1280])
+def test_user_guide_search_filters_topics_and_restores_expansion(
+    browser_page, live_server, create_user, width,
+):
+    expect = pytest.importorskip('playwright.sync_api').expect
+    user = create_user('guide-search@example.com')
+    page = browser_page
+    page.set_viewport_size({'width': width, 'height': 900})
+    page.goto(f'{live_server}/login', wait_until='domcontentloaded')
+    page.locator('#email').fill(user['email'])
+    page.locator('#password').fill(user['password'])
+    page.get_by_role('button', name='Sign In').click()
+    page.goto(f'{live_server}/help?ref=settings', wait_until='domcontentloaded')
+    search = page.get_by_role('searchbox', name='Search guide topics')
+    expect(search).to_be_visible()
+    add_topic = page.locator('details').filter(has_text='How do I add an item?')
+    add_topic.locator('summary').click()
+    search.fill('  CONFIRM   PURCHASES  ')
+    expect(page.get_by_role('heading', name='Purchase History', exact=True)).to_be_visible()
+    expect(page.get_by_role('heading', name='Managing Your List', exact=True)).to_be_hidden()
+    expect(page.get_by_role('status')).to_have_text('1 topic shown.')
+    search.fill('TEMPORARY password')
+    forgot_topic = page.locator('details').filter(has_text='I forgot my password')
+    expect(forgot_topic).to_be_visible()
+    expect(forgot_topic).to_have_attribute('open', '')
+    expect(page.get_by_role('heading', name='Purchase History', exact=True)).to_be_hidden()
+    page.get_by_role('button', name='Clear', exact=True).click()
+    expect(search).to_have_value('')
+    expect(add_topic).to_be_visible()
+    expect(add_topic).to_have_attribute('open', '')
+    expect(forgot_topic).not_to_have_attribute('open', '')
+    expect(page.get_by_role('button', name='Clear', exact=True)).to_be_disabled()
+    search.fill('no-such-guide-topic')
+    expect(page.get_by_text('No topics found. Try another search.', exact=True)).to_be_visible()
+    expect(page.get_by_role('status')).to_have_text('0 topics shown.')
+    search.press('Escape')
+    expect(search).to_have_value('')
+    expect(page.get_by_role('heading', name='Managing Your List', exact=True)).to_be_visible()
+    expect(page.get_by_text('No topics found. Try another search.', exact=True)).to_be_hidden()
+    back = page.get_by_role('link', name='Back', exact=False)
+    expect(back).to_have_attribute('href', '/?settings=1')
+    back.click()
+    expect(page.get_by_role('heading', name='Settings', exact=True)).to_be_visible()
+
+
 @pytest.mark.parametrize('width', [320, 390, 768, 1280])
 @pytest.mark.parametrize('admin', [False, True])
 def test_header_compacts_mobile_and_preserves_desktop(
@@ -71,6 +116,16 @@ def test_header_compacts_mobile_and_preserves_desktop(
                     right['x'] + right['width'] <= left['x'] or
                     left['y'] + left['height'] <= right['y'] or
                     right['y'] + right['height'] <= left['y'])
+    def cancel_logout(dialog):
+        assert dialog.type == 'confirm'
+        assert dialog.message == 'Log out of your account?'
+        dialog.dismiss()
+
+    page.once('dialog', cancel_logout)
+    logout.click()
+    expect(page).to_have_url(f'{live_server}/')
+    expect(header).to_be_visible()
+    page.once('dialog', lambda dialog: dialog.accept())
     logout.click()
     expect(page).to_have_url(f'{live_server}/login')
 
