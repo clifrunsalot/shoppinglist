@@ -54,6 +54,27 @@ To run the Playwright regression for the item store-selection persistence bug, r
 python -m pytest tests/test_ui_store_persistence.py
 ```
 
+Purchase history
+
+- Check purchased items, then use **Confirm Purchases** in the header at the end of each store visit. The active store filter limits capture to that store's unrecorded checked items.
+- The confirmation dialog shows item names and an **Undo** button that unchecks and excludes an item. Set the store and price in Item Details before confirming; history snapshots keep the current values.
+- Recorded items remain checked and display a green receipt icon. Uncheck and check again to record a new purchase cycle.
+- **Import Most Purchased** in Settings adds missing items confirmed on at least two distinct local purchase dates. Existing items are preserved; same-day confirmations do not increase the qualifying date count.
+- Confirmation requires connectivity. Lost-response retries reuse the saved capture request to avoid recording purchases twice.
+
+Apply the purchase-history schema migration before running the updated app:
+
+```bash
+docker-compose run --rm web flask db upgrade
+```
+
+Focused purchase-history regressions:
+
+```bash
+python -m pytest tests/test_main.py tests/test_ui_store_persistence.py -k 'purchase'
+python -m pytest tests/test_offline_support.py -k 'checked_state_survives_offline_reload_and_syncs'
+```
+
 To generate coverage output, run:
 
 ```bash

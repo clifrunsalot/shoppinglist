@@ -309,6 +309,10 @@
       </div>
     </div>
     <div class="flex flex-wrap items-center justify-between gap-2 sm:justify-end sm:gap-3">
+      <button type="button" data-testid="confirm-purchases" @click="preparePurchaseCapture()"
+        :disabled="purchaseSaving || connectionStatus !== 'online' || (!purchaseCandidates.length && !purchaseRequest)"
+        class="rounded-full border border-white/30 bg-white/10 px-3 py-2 text-sm font-semibold disabled:opacity-40"
+        x-text="purchaseRequest ? 'Retry Purchase Confirmation' : `Confirm Purchases (${purchaseCandidates.length})`"></button>
       {% if current_user.is_admin %}
       <a href="{{ url_for('admin_dashboard') }}" class="rounded-full border border-white/30 bg-white/10 px-3 py-1.5 text-xs font-semibold uppercase tracking-[0.2em] text-white transition hover:bg-white/20">
         Admin
@@ -331,6 +335,11 @@
     </div>
   </header>
 
+  <template x-if="purchaseMessage.text">
+    <div data-testid="purchase-message" role="status" aria-live="polite" class="flex-shrink-0 px-4 py-2 text-sm"
+      :class="purchaseMessage.type === 'error' ? 'bg-rose-50 text-rose-700' : 'bg-emerald-50 text-emerald-700'"
+      x-text="purchaseMessage.text"></div>
+  </template>
   <div x-show="showOfflineStatus" x-cloak role="status" aria-live="polite"
     class="flex-shrink-0 border-b border-amber-200 bg-amber-50 px-4 py-2 text-center text-sm font-medium text-amber-900"
     x-text="offlineStatusText"></div>
@@ -524,6 +533,12 @@
               <div class="flex items-center gap-1.5">
                 <p class="font-medium truncate transition-colors"
                   :class="item.checked ? 'line-through text-gray-400' : 'text-gray-800'" x-text="item.name"></p>
+                <template x-if="item.checked && item.purchased_at">
+                  <svg data-testid="purchased-item-indicator" role="img" aria-label="Purchase recorded" title="Purchase recorded"
+                    class="h-4 w-4 flex-shrink-0 text-emerald-600" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M6 3h12v18l-3-2-3 2-3-2-3 2V3zM9 11l2 2 4-4" />
+                  </svg>
+                </template>
                 <template x-if="item.is_default ?? Boolean(item.template_item_id)">
                   <svg data-testid="default-item-indicator" role="img" aria-label="On default list" title="On default list"
                     class="h-4 w-4 flex-shrink-0 text-amber-500" viewBox="0 0 24 24" fill="currentColor">
@@ -598,6 +613,18 @@
                 class="theme-primary w-full rounded-lg px-3 py-2 text-sm font-medium transition-colors disabled:cursor-wait disabled:opacity-50"
                 x-text="importDefaultsSaving ? 'Importing Default Items...' : 'Import Default Items'"></button>
             </div>
+          </div>
+
+          <div class="border-t pt-6">
+            <label class="block text-sm font-medium text-gray-700">Most Purchased Items</label>
+            <p class="mt-1 mb-3 text-xs leading-5 text-gray-500">Import items confirmed on at least two different purchase dates. Existing items and their details are preserved.</p>
+            <button type="button" data-testid="settings-import-most-purchased" @click="importMostPurchased()"
+              :disabled="importPurchasesSaving || connectionStatus !== 'online'"
+              class="theme-primary w-full rounded-lg px-3 py-2 text-sm font-medium disabled:opacity-50"
+              x-text="importPurchasesSaving ? 'Importing...' : 'Import Most Purchased'"></button>
+            <p data-testid="settings-import-most-purchased-message" role="status" aria-live="polite"
+              class="mt-2 text-sm" :class="importPurchasesMessage.type === 'error' ? 'text-rose-700' : 'text-emerald-700'"
+              x-text="importPurchasesMessage.text"></p>
           </div>
 
           <div class="border-t pt-6">
@@ -729,6 +756,27 @@
           <button type="button" @click="commitPendingDelete()" class="rounded-lg px-3 py-1.5 text-sm font-semibold text-red-600 transition-colors hover:bg-red-50">Dismiss</button>
         </div>
       </div>
+    </div>
+  </template>
+
+  <template x-if="purchaseReviewOpen">
+    <div class="fixed inset-0 z-[80] flex items-center justify-center bg-black/40 p-4">
+      <section role="dialog" aria-modal="true" aria-labelledby="purchase-review-title" class="max-h-[85vh] w-full max-w-lg overflow-y-auto rounded-2xl bg-white p-5 shadow-xl">
+        <h2 id="purchase-review-title" class="text-lg font-semibold">Confirm Purchases</h2>
+        <template x-for="entry in purchaseDraft" :key="entry.id">
+          <div :data-testid="`purchase-review-${entry.id}`" class="my-3 flex items-center justify-between gap-3 rounded-xl border p-3">
+            <p class="min-w-0 break-words font-medium" x-text="entry.name"></p>
+            <button type="button" @click="undoPurchase(entry)" :disabled="purchaseSaving || Boolean(purchaseRequest) || connectionStatus !== 'online'"
+              class="shrink-0 rounded-lg border px-3 py-2 text-sm font-medium disabled:opacity-40">Undo</button>
+          </div>
+        </template>
+        <p x-show="purchaseMessage.type === 'error'" role="alert" class="my-2 text-sm text-rose-700" x-text="purchaseMessage.text"></p>
+        <div class="flex justify-end gap-2">
+          <button type="button" @click="purchaseReviewOpen = false" :disabled="purchaseSaving" class="rounded-lg border px-3 py-2">Close</button>
+          <button type="button" data-testid="purchase-capture-submit" @click="confirmPurchases()" :disabled="purchaseSaving || !purchaseDraft.length || connectionStatus !== 'online'"
+            class="theme-primary rounded-lg px-3 py-2 disabled:opacity-50" x-text="purchaseSaving ? 'Recording...' : 'Record Purchases'"></button>
+        </div>
+      </section>
     </div>
   </template>
 
@@ -1054,6 +1102,14 @@
         passwordSaving: false,
         importDefaultsMessage: { type: '', text: '' },
         importDefaultsSaving: false,
+        purchaseSaving: false,
+        purchaseReviewOpen: false,
+        purchaseDraft: [],
+        purchaseRequest: null,
+        purchaseMessage: { type: '', text: '' },
+        importPurchasesSaving: false,
+        importPurchasesMessage: { type: '', text: '' },
+        itemSaveError: '',
         inviteEmail: '',
         inviteMessage: { type: '', text: '' },
         inviteSaving: false,
@@ -1237,6 +1293,10 @@
           return '';
         },
 
+        get purchaseCandidates() {
+          return this.filterByActiveStore(this.items).filter(item => item.checked && !item.purchased_at);
+        },
+
         get filteredItems() {
           let list = this.filterByActiveStore(this.items);
           list = this.filterByActiveButton(list);
@@ -1329,6 +1389,7 @@
           syncKeyboard();
 
           this.offlineDbPromise = this.openOfflineDatabase();
+          this.loadPurchaseRequest();
           this.registerOfflineSupport();
           this.restoreActiveFilter();
           this.syncThemeColor();
@@ -1926,6 +1987,7 @@
               }
             } catch (err) {
               const rollbackItem = this.pendingItemRollback[itemId];
+              this.itemSaveError = err.message;
               this.clearPendingItemState(itemId);
               if (err.status === 409 && err.responsePayload?.current) {
                 this.handleItemConflict(itemId, err.responsePayload.current);
@@ -2277,6 +2339,136 @@
             this.notifyMessage = { type: 'error', text: err.message };
           } finally {
             this.notifySaving = false;
+          }
+        },
+
+        async loadPurchaseRequest() {
+          try {
+            this.purchaseRequest = await this.readOfflineSnapshot('purchase-request');
+          } catch (error) {
+            this.purchaseMessage = { type: 'error', text: `Unable to restore purchase confirmation: ${error.message}` };
+          }
+        },
+
+        async preparePurchaseCapture() {
+          if (this.purchaseSaving || this.connectionStatus !== 'online') return;
+          this.purchaseSaving = true;
+          this.purchaseMessage = { type: '', text: '' };
+          try {
+            if (!this.purchaseRequest) {
+              this.itemSaveError = '';
+              await this.flushSelectedItemChanges();
+              const pendingIds = new Set([...Object.keys(this.pendingItemChanges), ...Object.keys(this.pendingItemSavePromises)]);
+              await Promise.all([...pendingIds].map(id => this.flushItemChanges(Number(id))));
+              await this.syncOfflineChecks();
+              await this.syncOfflinePhotos();
+              if (this.itemSaveError || this.itemConflictMessage || this.selectedItemOutdated || this.pendingOfflineCheckCount ||
+                  Object.keys(this.pendingPhotos).length || this.connectionStatus !== 'online') {
+                throw new Error(this.itemSaveError || 'Save or reload your changes before confirming purchases.');
+              }
+              this.purchaseDraft = this.purchaseCandidates.map(item => ({
+                id: item.id, version: item.version, name: item.name,
+              }));
+              if (!this.purchaseDraft.length) throw new Error('No unrecorded checked items for this store.');
+            } else {
+              this.purchaseDraft = this.purchaseRequest.items.map(entry => ({
+                ...entry, name: this.items.find(item => item.id === entry.id)?.name || `Item ${entry.id}`,
+              }));
+            }
+            this.purchaseReviewOpen = true;
+          } catch (error) {
+            this.purchaseMessage = { type: 'error', text: error.message };
+          } finally {
+            this.purchaseSaving = false;
+          }
+        },
+
+        async undoPurchase(entry) {
+          if (this.purchaseSaving || this.purchaseRequest || this.connectionStatus !== 'online') return;
+          this.purchaseSaving = true;
+          this.purchaseMessage = { type: '', text: '' };
+          try {
+            const item = this.getItemStateSnapshot(entry.id);
+            if (!item) throw new Error('This item is no longer on your list.');
+            if (item.checked) {
+              await this.toggleChecked(item);
+            } else {
+              await this.syncOfflineChecks();
+            }
+            if (this.getItemStateSnapshot(entry.id)?.checked !== false || this.pendingOfflineCheckCount ||
+                this.offlineSyncError || this.offlineStorageError || this.connectionStatus !== 'online') {
+              throw new Error(this.offlineSyncError || this.offlineStorageMessage || 'Unable to undo this item. Reconnect and try again.');
+            }
+            this.purchaseDraft = this.purchaseDraft.filter(item => item.id !== entry.id);
+          } catch (error) {
+            this.purchaseMessage = { type: 'error', text: error.message };
+          } finally {
+            this.purchaseSaving = false;
+          }
+        },
+
+        async confirmPurchases() {
+          if (this.purchaseSaving || !this.purchaseDraft.length || this.connectionStatus !== 'online') return;
+          this.purchaseSaving = true;
+          this.purchaseMessage = { type: '', text: '' };
+          try {
+            if (!this.purchaseRequest) {
+              const request = {
+                capture_token: crypto.randomUUID(),
+                timezone_offset_minutes: new Date().getTimezoneOffset(),
+                items: this.purchaseDraft.map(entry => ({
+                  id: entry.id, version: entry.version,
+                })),
+              };
+              await this.saveOfflineSnapshot('purchase-request', request);
+              this.purchaseRequest = request;
+            }
+            const payload = await this.requestJson('/api/items/confirm-purchased', {
+              method: 'POST', headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify(this.purchaseRequest),
+            }, 'Unable to confirm purchases.');
+            for (const item of payload.items) this.replaceItemInState(item);
+            await this.saveOfflineSnapshot('purchase-request', null);
+            this.purchaseRequest = null;
+            await this.saveOfflineSnapshotSafely('items', this.items);
+            this.purchaseReviewOpen = false;
+            this.purchaseMessage = {
+              type: 'success',
+              text: `${payload.captured} purchase${payload.captured === 1 ? '' : 's'} recorded for ${payload.purchase_date} at ${new Date(payload.purchased_at).toLocaleTimeString()}.`,
+            };
+          } catch (error) {
+            if (error.status >= 400 && error.status < 500) {
+              try {
+                await this.saveOfflineSnapshot('purchase-request', null);
+                this.purchaseRequest = null;
+              } catch (storageError) {
+                this.purchaseMessage = { type: 'error', text: `${error.message} Unable to clear the saved request: ${storageError.message}` };
+                return;
+              }
+              this.purchaseReviewOpen = false;
+            }
+            this.purchaseMessage = { type: 'error', text: error.message };
+          } finally {
+            this.purchaseSaving = false;
+          }
+        },
+
+        async importMostPurchased() {
+          if (this.importPurchasesSaving || this.connectionStatus !== 'online') return;
+          this.importPurchasesSaving = true;
+          this.importPurchasesMessage = { type: '', text: '' };
+          try {
+            const payload = await this.requestJson('/api/account/import-most-purchased', {
+              method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}',
+            }, 'Unable to import most purchased items.');
+            await Promise.all([this.fetchItems(), this.fetchStores(), this.fetchCategories()]);
+            this.importPurchasesMessage = {
+              type: 'success', text: `${payload.imported} imported; ${payload.skipped} already on your list.`,
+            };
+          } catch (error) {
+            this.importPurchasesMessage = { type: 'error', text: error.message };
+          } finally {
+            this.importPurchasesSaving = false;
           }
         },
 
@@ -2685,6 +2877,7 @@
               checks.put({
                 id: item.id,
                 checked,
+                reset_purchase: !checked || Boolean(existing?.reset_purchase),
                 version: existing?.version ?? item.version ?? 1,
                 revision: `${Date.now()}-${Math.random().toString(36).slice(2)}`,
               });
@@ -2725,9 +2918,13 @@
           const checks = await this.readOfflineChecks();
           const checksById = new Map(checks.map(entry => [entry.id, entry]));
           this.pendingOfflineCheckCount = checks.length;
-          return items.map(item => checksById.has(item.id)
-            ? { ...item, checked: checksById.get(item.id).checked }
-            : item);
+          return items.map(item => {
+            const entry = checksById.get(item.id);
+            return entry ? {
+              ...item, checked: entry.checked,
+              ...(entry.reset_purchase || !entry.checked ? { purchased_at: null } : {}),
+            } : item;
+          });
         },
 
         async refreshOfflineCheckCount() {
@@ -2768,7 +2965,7 @@
                 updated = await this.requestJson(`/api/items/${entry.id}`, {
                   method: 'PATCH',
                   headers: { 'Content-Type': 'application/json' },
-                  body: JSON.stringify({ checked: entry.checked, version: entry.version }),
+                  body: JSON.stringify({ checked: entry.checked, version: entry.version, reset_purchase: Boolean(entry.reset_purchase) }),
                 }, 'Unable to sync item check.');
               } catch (error) {
                 if (error.status === 401) {
@@ -2777,19 +2974,20 @@
                 }
                 if (error.status === 409 && error.responsePayload?.current) {
                   const current = error.responsePayload.current;
-                  if (current.checked === entry.checked) {
+                  if (current.checked === entry.checked && (!entry.reset_purchase || !current.purchased_at)) {
                     updated = current;
                   } else {
                     try {
                       updated = await this.requestJson(`/api/items/${entry.id}`, {
                         method: 'PATCH',
                         headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify({ checked: entry.checked, version: current.version }),
+                        body: JSON.stringify({ checked: entry.checked, version: current.version, reset_purchase: Boolean(entry.reset_purchase) }),
                       }, 'Unable to sync item check.');
                     } catch (retryError) {
                       if (retryError.status === 401) {
                         this.connectionStatus = 'auth-required';
-                      } else if (retryError.status === 409 && retryError.responsePayload?.current?.checked === entry.checked) {
+                      } else if (retryError.status === 409 && retryError.responsePayload?.current?.checked === entry.checked &&
+                          (!entry.reset_purchase || !retryError.responsePayload.current.purchased_at)) {
                         updated = retryError.responsePayload.current;
                       } else {
                         this.connectionStatus = retryError.status === undefined || retryError.status >= 500
@@ -2816,7 +3014,9 @@
               if (!removed) {
                 const latest = (await this.readOfflineChecks()).find(check => check.id === entry.id);
                 if (latest) {
-                  this.applyOptimisticItemUpdate(entry.id, { checked: latest.checked });
+                  this.applyOptimisticItemUpdate(entry.id, {
+                    checked: latest.checked, ...(latest.reset_purchase || !latest.checked ? { purchased_at: null } : {}),
+                  });
                 }
               }
               await this.saveOfflineSnapshotSafely('items', this.items);
@@ -3251,7 +3451,7 @@
           }
 
           const checked = !previousItem.checked;
-          this.applyOptimisticItemUpdate(item.id, { checked });
+          this.applyOptimisticItemUpdate(item.id, { checked, ...(checked ? {} : { purchased_at: null }) });
           try {
             await this.persistOfflineCheck(previousItem, checked);
             await this.refreshOfflineCheckCount();

@@ -77,6 +77,7 @@ class Item(db.Model):
     sort_order = db.Column(db.Integer, nullable=False, default=0)
     price = db.Column(db.Numeric(10, 2), nullable=False, default=0)
     checked = db.Column(db.Boolean, default=False)
+    purchased_at = db.Column(db.DateTime, nullable=True)
     version = db.Column(db.Integer, nullable=False, default=1)
     photo_url = db.Column(db.String(500), nullable=True)
     store_id = db.Column(db.Integer, db.ForeignKey('stores.id'), nullable=True)
@@ -93,6 +94,48 @@ class ItemPhoto(db.Model):
     content = db.Column(db.LargeBinary, nullable=False)
     content_type = db.Column(db.String(20), nullable=False)
     created_at = db.Column(db.DateTime, default=_utcnow)
+
+
+class PurchaseBatch(db.Model):
+    __tablename__ = 'purchase_batches'
+    __table_args__ = (
+        db.UniqueConstraint('household_id', 'capture_token', name='uq_purchase_household_token'),
+    )
+
+    id = db.Column(db.Integer, primary_key=True)
+    household_id = db.Column(db.Integer, db.ForeignKey('households.id'), nullable=False, index=True)
+    confirmed_by_user_id = db.Column(db.Integer, nullable=False)
+    capture_token = db.Column(db.String(36), nullable=False)
+    request_json = db.Column(db.Text, nullable=False)
+    response_json = db.Column(db.Text, nullable=False)
+    purchased_at = db.Column(db.DateTime, nullable=False)
+    purchase_date = db.Column(db.Date, nullable=False)
+    timezone_offset_minutes = db.Column(db.Integer, nullable=False)
+
+
+class PurchaseSnapshot(db.Model):
+    __tablename__ = 'purchase_snapshots'
+    __table_args__ = (
+        db.UniqueConstraint('batch_id', 'item_id', name='uq_purchase_snapshot_batch_item'),
+    )
+
+    id = db.Column(db.Integer, primary_key=True)
+    batch_id = db.Column(db.Integer, db.ForeignKey('purchase_batches.id'), nullable=False, index=True)
+    # Source identifiers deliberately have no live-item/template/store foreign keys.
+    item_id = db.Column(db.Integer, nullable=False)
+    template_item_id = db.Column(db.Integer, nullable=True)
+    store_id = db.Column(db.Integer, nullable=True)
+    store_name = db.Column(db.String(100), nullable=True)
+    name = db.Column(db.Text, nullable=False)
+    quantity = db.Column(db.Float, nullable=True)
+    unit = db.Column(db.String(30), nullable=True)
+    category = db.Column(db.String(60), nullable=True)
+    sort_order = db.Column(db.Integer, nullable=False)
+    price = db.Column(db.Numeric(10, 2), nullable=False)
+    checked = db.Column(db.Boolean, nullable=False)
+    version = db.Column(db.Integer, nullable=False)
+    photo_url = db.Column(db.String(500), nullable=True)
+    created_at = db.Column(db.DateTime, nullable=True)
 
 
 class DefaultStoreTemplate(db.Model):

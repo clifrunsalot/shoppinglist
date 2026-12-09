@@ -13,7 +13,7 @@ with pytest.MonkeyPatch.context() as bootstrap_env:
     bootstrap_env.setenv('SESSION_COOKIE_SECURE', 'true')
     from app.main import create_app
 
-from app.models import AppSetting, AuditLog, DefaultCategoryTemplate, DefaultItemTemplate, DefaultStoreTemplate, Household, HouseholdInvite, HouseholdMember, Item, ItemPhoto, Store, User
+from app.models import AppSetting, AuditLog, DefaultCategoryTemplate, DefaultItemTemplate, DefaultStoreTemplate, Household, HouseholdInvite, HouseholdMember, Item, ItemPhoto, PurchaseBatch, PurchaseSnapshot, Store, User
 
 
 @pytest.fixture(scope="session")
@@ -237,6 +237,8 @@ def clean_db_between_tests(app):
     yield
     with app.app_context():
         db.session.rollback()
+        PurchaseSnapshot.query.delete()
+        PurchaseBatch.query.delete()
         Item.query.delete()
         ItemPhoto.query.delete()
         Store.query.delete()

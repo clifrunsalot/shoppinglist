@@ -3,6 +3,7 @@ import os
 import re
 import secrets
 import unicodedata
+import uuid
 from datetime import datetime, timedelta, timezone
 from difflib import SequenceMatcher
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
@@ -21,13 +22,21 @@ from werkzeug.exceptions import RequestEntityTooLarge
 from sqlalchemy import text
 
 from app.db import db, migrate
-from app.models import AppSetting, AuditLog, DefaultCategoryTemplate, DefaultItemTemplate, DefaultStoreTemplate, Household, HouseholdInvite, HouseholdMember, Item, ItemPhoto, SignupToken, Store, User
+from app.models import AppSetting, AuditLog, DefaultCategoryTemplate, DefaultItemTemplate, DefaultStoreTemplate, Household, HouseholdInvite, HouseholdMember, Item, ItemPhoto, PurchaseBatch, PurchaseSnapshot, SignupToken, Store, User
 
 
 MAX_REQUEST_BYTES = 5 * 1024 * 1024
 MAX_ITEM_NAME_LENGTH = 255
 THEME_OPTIONS = ('meadow', 'ocean', 'sunset', 'berry')
 UNKNOWN_STORE_NAME = 'unknown'
+
+
+def _purchase_now():
+    return datetime.now(timezone.utc).replace(tzinfo=None)
+
+
+def utc_iso(value):
+    return value.replace(tzinfo=timezone.utc).isoformat() if value else None
 
 
 def default_name_tokens(name):
@@ -814,6 +823,7 @@ def create_app(config_overrides=None):
                 item.sort_order = imported_sort_order
                 item.price = Decimal('0.00')
                 item.checked = False
+                item.purchased_at = None
                 item.store_id = store_id
                 item.template_item_id = template.id
             overwritten_items.append(item)
@@ -851,6 +861,7 @@ def create_app(config_overrides=None):
             'store_id': item.store_id,
             'price': float(item.price or 0),
             'checked': item.checked,
+            'purchased_at': utc_iso(item.purchased_at),
             'version': item.version if item.version is not None else 1,
             'template_item_id': item.template_item_id,
             'is_default': bool(item.template_item_id or item.name.casefold() in g.default_item_names or
@@ -969,11 +980,19 @@ def create_app(config_overrides=None):
 
     def household_items_for_defaults(user, household):
         # Lock the household so simultaneous imports cannot both insert a missing item.
-        Household.query.filter_by(id=household.id).with_for_update().one()
+        lock_household(household)
         return Item.query.filter(db.or_(
             Item.household_id == household.id,
             db.and_(Item.household_id.is_(None), Item.user_id == user.id),
         )).order_by(Item.id.asc())
+
+    def lock_household(household):
+        if db.engine.dialect.name == 'sqlite':
+            db.session.execute(
+                text('UPDATE households SET id = id WHERE id = :id'), {'id': household.id},
+            )
+        else:
+            Household.query.filter_by(id=household.id).with_for_update().one()
 
     def find_household_item_by_name(household_id, name, *, user_id=None, exclude_item_id=None):
         """Find an item by name within a household.
@@ -1966,7 +1985,11 @@ def create_app(config_overrides=None):
                    db.and_(Item.household_id.is_(None), Item.user_id == current_user.id)),
         ).first()
         if visible is None and DefaultItemTemplate.query.filter_by(photo_url=photo_url).first() is None:
-            return error_response('photo not found', 404)
+            historical = db.session.query(PurchaseSnapshot.id).join(
+                PurchaseBatch, PurchaseSnapshot.batch_id == PurchaseBatch.id,
+            ).filter(PurchaseBatch.household_id == household.id, PurchaseSnapshot.photo_url == photo_url).first()
+            if historical is None:
+                return error_response('photo not found', 404)
         response = Response(photo.content, mimetype=photo.content_type)
         response.headers['Cache-Control'] = 'private, no-store'
         return response
@@ -2015,7 +2038,8 @@ def create_app(config_overrides=None):
 
         shared_photo = item.photo_url and (
             DefaultItemTemplate.query.filter_by(photo_url=item.photo_url).first() is not None or
-            Item.query.filter(Item.id != item.id, Item.photo_url == item.photo_url).first() is not None
+            Item.query.filter(Item.id != item.id, Item.photo_url == item.photo_url).first() is not None or
+            PurchaseSnapshot.query.filter_by(photo_url=item.photo_url).first() is not None
         )
         if item.photo_url and not shared_photo and item.photo_url.startswith('/static/uploads/items/'):
             stored_path = Path(app.static_folder) / item.photo_url.removeprefix('/static/')
@@ -2027,10 +2051,106 @@ def create_app(config_overrides=None):
         db.session.commit()
         return jsonify(serialize(item))
 
+    @app.route('/api/items/confirm-purchased', methods=['POST'])
+    @login_required
+    def api_confirm_purchased():
+        data, error = get_json_body()
+        if error:
+            return error
+        entries = data.get('items')
+        if not isinstance(entries, list) or not entries:
+            return error_response('items must be a non-empty list', 400)
+        offset = data.get('timezone_offset_minutes')
+        if type(offset) is not int or not -1440 <= offset <= 1440:
+            return error_response('timezone_offset_minutes must be an integer between -1440 and 1440', 400)
+        try:
+            token = str(uuid.UUID(data.get('capture_token')))
+        except (ValueError, TypeError, AttributeError):
+            return error_response('capture_token must be a UUID string', 400)
+        if not isinstance(data.get('capture_token'), str):
+            return error_response('capture_token must be a UUID string', 400)
+        ids = set()
+        for entry in entries:
+            if not isinstance(entry, dict) or type(entry.get('id')) is not int or type(entry.get('version')) is not int:
+                return error_response('each item must include integer id and version', 400)
+            if entry['id'] <= 0 or entry['version'] <= 0 or entry['id'] in ids:
+                return error_response('item ids must be unique and ids and versions must be positive', 400)
+            ids.add(entry['id'])
+
+        request_json = json.dumps(
+            {'items': sorted(entries, key=lambda entry: entry['id']), 'timezone_offset_minutes': offset},
+            sort_keys=True, separators=(',', ':'),
+        )
+        household = get_or_create_household_for_user(current_user)
+        lock_household(household)
+        previous = PurchaseBatch.query.filter_by(household_id=household.id, capture_token=token).first()
+        if previous is not None:
+            if previous.request_json != request_json:
+                return error_response('capture_token already used for a different request', 409)
+            result = json.loads(previous.response_json)
+            current_items = household_items_for_defaults(current_user, household).filter(Item.id.in_(ids)).all()
+            by_id = {item.id: item for item in current_items}
+            result['items'] = [serialize(by_id[entry['id']]) for entry in entries if entry['id'] in by_id]
+            return jsonify(result)
+
+        scoped_items = household_items_for_defaults(current_user, household)
+        prepared = []
+        for entry in entries:
+            item = scoped_items.filter(Item.id == entry['id']).with_for_update().first()
+            if item is None:
+                return error_response('item not found', 404)
+            if item.version != entry['version']:
+                return error_response('item modified by another user', 409)
+            if not item.checked:
+                return error_response('item must be checked', 409)
+            if item.purchased_at is not None:
+                return error_response('item already purchased in this checked cycle', 409)
+            store_id, error = parse_store_id(entry.get('store_id', item.store_id))
+            if error:
+                return error
+            try:
+                price = parse_price(entry.get('price', item.price))
+                if not price.is_finite() or price > Decimal('99999999.99'):
+                    raise InvalidOperation
+            except (InvalidOperation, ValueError):
+                return error_response('price must be a finite amount within the supported range', 400)
+            store = db.session.get(Store, store_id) if store_id is not None else None
+            prepared.append((item, store, price))
+
+        purchased_at = _purchase_now()
+        purchase_date = (purchased_at - timedelta(minutes=offset)).date()
+        batch = PurchaseBatch(
+            household_id=household.id, confirmed_by_user_id=current_user.id,
+            capture_token=token, request_json=request_json,
+            response_json='', purchased_at=purchased_at, purchase_date=purchase_date,
+            timezone_offset_minutes=offset,
+        )
+        db.session.add(batch)
+        db.session.flush()
+        for item, store, price in prepared:
+            db.session.add(PurchaseSnapshot(
+                batch_id=batch.id, item_id=item.id, template_item_id=item.template_item_id,
+                name=item.name, quantity=item.quantity, unit=item.unit, category=item.category,
+                sort_order=item.sort_order, price=price, checked=item.checked, version=item.version,
+                photo_url=item.photo_url, store_id=store.id if store else None,
+                store_name=store.name if store else None, created_at=item.created_at,
+            ))
+            item.purchased_at = purchased_at
+            item.version += 1
+        result = {
+            'capture_id': batch.id, 'purchased_at': utc_iso(purchased_at),
+            'purchase_date': purchase_date.isoformat(), 'captured': len(prepared),
+            'items': [serialize(item) for item, _, _ in prepared],
+        }
+        batch.response_json = json.dumps(result)
+        db.session.commit()
+        return jsonify(result)
+
     @app.route('/api/items/<int:item_id>', methods=['PATCH'])
     @login_required
     def api_items_update(item_id):
         household = get_or_create_household_for_user(current_user)
+        lock_household(household)
         item = Item.query.filter(
             Item.id == item_id,
             db.or_(
@@ -2044,6 +2164,9 @@ def create_app(config_overrides=None):
 
         if not data:
             return error_response('invalid JSON body', 400)
+
+        if 'reset_purchase' in data and not isinstance(data['reset_purchase'], bool):
+            return error_response('reset_purchase must be a boolean', 400)
 
         # Optimistic locking: if the caller supplies a version, it must match
         # the current row version before any mutations are applied.
@@ -2082,6 +2205,8 @@ def create_app(config_overrides=None):
             item.checked, error = parse_checked(data.get('checked'))
             if error:
                 return error
+            if not item.checked:
+                item.purchased_at = None
         if 'store_id' in data:
             item.store_id, error = parse_store_id(data.get('store_id'))
             if error:
@@ -2097,6 +2222,8 @@ def create_app(config_overrides=None):
                 item.photo_url = photo_url
         if 'price' in data:
             item.price = parse_price(data['price'])
+        if data.get('reset_purchase'):
+            item.purchased_at = None
 
         item.version = (item.version if item.version is not None else 1) + 1
         db.session.commit()
@@ -2355,6 +2482,77 @@ def create_app(config_overrides=None):
         )
         db.session.commit()
         return jsonify({'message': 'password updated'})
+
+    @app.route('/api/account/import-most-purchased', methods=['POST'])
+    @login_required
+    def api_import_most_purchased():
+        household = get_or_create_household_for_user(current_user)
+        current = household_items_for_defaults(current_user, household).all()
+        history = db.session.query(PurchaseSnapshot, PurchaseBatch.purchase_date).join(
+            PurchaseBatch, PurchaseSnapshot.batch_id == PurchaseBatch.id,
+        ).filter(PurchaseBatch.household_id == household.id).order_by(
+            PurchaseBatch.purchased_at.asc(), PurchaseBatch.id.asc(), PurchaseSnapshot.id.asc(),
+        ).all()
+        # A later template link reconciles earlier name-only purchases without
+        # rewriting history or combining different explicitly linked templates.
+        linked_names = {}
+        linked_sources = {}
+        for snapshot, _ in history:
+            if snapshot.template_item_id is not None:
+                linked_names.setdefault(default_name_tokens(snapshot.name), set()).add(snapshot.template_item_id)
+                linked_sources.setdefault(snapshot.item_id, set()).add(snapshot.template_item_id)
+        for item in current:
+            if item.template_item_id is not None:
+                linked_names.setdefault(default_name_tokens(item.name), set()).add(item.template_item_id)
+                linked_sources.setdefault(item.id, set()).add(item.template_item_id)
+        groups = {}
+        for snapshot, date in history:
+            name = default_name_tokens(snapshot.name)
+            source_links = linked_sources.get(snapshot.item_id, set())
+            name_links = linked_names.get(name, set())
+            template_id = snapshot.template_item_id
+            if template_id is None:
+                if len(source_links) == 1:
+                    template_id = next(iter(source_links))
+                elif not source_links and len(name_links) == 1:
+                    template_id = next(iter(name_links))
+            identity = ('template', template_id) if template_id is not None else ('name', name)
+            group = groups.setdefault(identity, {'dates': set(), 'names': set()})
+            group['dates'].add(date)
+            group['names'].add(name)
+            group['latest'] = snapshot
+            group['template_id'] = template_id
+        names = {default_name_tokens(item.name) for item in current}
+        templates = {item.template_item_id for item in current if item.template_item_id is not None}
+        next_order = max((item.sort_order for item in current), default=0)
+        imported = skipped = 0
+        eligible = [group for group in groups.values() if len(group['dates']) >= 2]
+        for group in sorted(eligible, key=lambda group: (group['latest'].name.casefold(), group['latest'].id)):
+            snapshot = group['latest']
+            template_id = group['template_id']
+            if (template_id is not None and template_id in templates) or names & group['names']:
+                skipped += 1
+                continue
+            store = Store.query.filter(
+                Store.id == snapshot.store_id,
+                db.or_(Store.household_id == household.id,
+                       db.and_(Store.household_id.is_(None), Store.user_id == current_user.id)),
+            ).first() if snapshot.store_id is not None else None
+            template = db.session.get(DefaultItemTemplate, template_id) if template_id is not None else None
+            next_order += 10
+            db.session.add(Item(
+                name=snapshot.name, quantity=snapshot.quantity, unit=snapshot.unit,
+                category=snapshot.category, price=snapshot.price, photo_url=snapshot.photo_url,
+                store_id=store.id if store else None, template_item_id=template.id if template else None,
+                checked=False, purchased_at=None, user_id=current_user.id, household_id=household.id,
+                sort_order=next_order,
+            ))
+            names.update(group['names'])
+            if template_id is not None:
+                templates.add(template_id)
+            imported += 1
+        db.session.commit()
+        return jsonify({'imported': imported, 'skipped': skipped})
 
     @app.route('/api/account/import-default-items', methods=['POST'])
     @login_required

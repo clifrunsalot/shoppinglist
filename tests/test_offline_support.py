@@ -14,6 +14,46 @@ PHOTO = base64.b64decode(
 )
 
 
+def test_purchased_cycle_reset_survives_offline_toggles(
+    browser_page, live_server, create_user, app,
+):
+    from datetime import datetime
+
+    expect = pytest.importorskip('playwright.sync_api').expect
+    user = create_user('offline-purchase-cycle@example.com')
+    with app.app_context():
+        item = Item(name='Recorded Apples', user_id=user['id'], checked=True,
+                    purchased_at=datetime(2026, 12, 1, 18))
+        db.session.add(item)
+        db.session.commit()
+        item_id = item.id
+    page = browser_page
+    page.goto(f'{live_server}/login', wait_until='domcontentloaded')
+    page.locator('#email').fill(user['email'])
+    page.locator('#password').fill(user['password'])
+    page.get_by_role('button', name='Sign In').click()
+    row = page.get_by_test_id(f'item-row-{item_id}')
+    expect(row.get_by_role('img', name='Purchase recorded')).to_be_visible()
+    page.wait_for_function('navigator.serviceWorker?.controller !== null', timeout=5000)
+    page.context.set_offline(True)
+    row.get_by_role('button', name='Mark pending').click()
+    row.get_by_role('button', name='Mark done').click()
+    expect(row.get_by_test_id('purchased-item-indicator')).to_have_count(0)
+    expect(page.get_by_test_id('confirm-purchases')).to_be_disabled()
+    page.wait_for_function(
+        'async () => (await document.body._x_dataStack[0].readOfflineChecks()).some(entry => entry.checked && entry.reset_purchase)'
+    )
+    page.reload(wait_until='domcontentloaded')
+    expect(row.get_by_role('button', name='Mark pending')).to_be_visible()
+    expect(row.get_by_test_id('purchased-item-indicator')).to_have_count(0)
+    page.context.set_offline(False)
+    expect(page.get_by_test_id('confirm-purchases')).to_be_enabled(timeout=15000)
+    with app.app_context():
+        item = db.session.get(Item, item_id)
+        assert item.checked is True
+        assert item.purchased_at is None
+
+
 @pytest.mark.parametrize('conflict', ['none', 'overwrite', 'keep'])
 def test_offline_photo_edit_survives_reload_and_syncs(
     browser_page, live_server, create_user, app, conflict,
@@ -181,11 +221,15 @@ def test_checked_state_survives_offline_reload_and_syncs(
     assert not page.evaluate("document.body._x_dataStack[0].offlineStorageError"), page.get_by_role('status').inner_text()
     expect(row.get_by_role('button', name='Mark pending')).to_be_visible()
     expect(page.get_by_role('status')).to_contain_text('1 change saved on this device')
+    expect(page.get_by_test_id('confirm-purchases')).to_be_disabled()
+    expect(page.get_by_test_id('purchase-message')).to_have_count(0)
 
     page.reload(wait_until='domcontentloaded')
     row = page.get_by_test_id(f'item-row-{item_id}')
     expect(row.get_by_role('button', name='Mark pending')).to_be_visible()
     expect(row.get_by_role('img', name='On default list')).to_be_visible()
+    expect(page.get_by_test_id('confirm-purchases')).to_be_disabled()
+    expect(row.get_by_test_id('purchased-item-indicator')).to_have_count(0)
 
     with app.app_context():
         concurrent_item = db.session.get(Item, item_id)

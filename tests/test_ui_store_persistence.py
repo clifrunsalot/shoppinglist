@@ -18,6 +18,194 @@ def open_settings(page):
 
 
 @pytest.mark.parametrize('width', [390, 1280])
+def test_purchase_capture_per_store_and_recorded_icon(
+    browser_page, live_server, seeded_store_persistence_data, app, width,
+):
+    expect = pytest.importorskip('playwright.sync_api').expect
+    data = seeded_store_persistence_data
+    with app.app_context():
+        apples = db.session.get(Item, data['item_ids']['apples'])
+        bread = db.session.get(Item, data['item_ids']['bread'])
+        apples.checked = True
+        bread.checked = True
+        bread.store_id = data['store_ids']['market']
+        db.session.commit()
+    page = browser_page
+    page.set_viewport_size({'width': width, 'height': 900})
+    page.goto(f'{live_server}/login', wait_until='domcontentloaded')
+    page.locator('#email').fill(data['email'])
+    page.locator('#password').fill(data['password'])
+    page.get_by_role('button', name='Sign In').click()
+    page.get_by_test_id('store-filter-trigger').click()
+    page.get_by_test_id(f"store-filter-{data['store_ids']['pantry']}").click()
+    capture = page.get_by_test_id('confirm-purchases')
+    expect(capture).to_have_text('Confirm Purchases (1)')
+    capture.click()
+    review = page.get_by_test_id(f"purchase-review-{data['item_ids']['apples']}")
+    expect(page.get_by_role('dialog')).to_be_visible()
+    expect(review).to_contain_text('Apples')
+    expect(review.get_by_role('button', name='Undo', exact=True)).to_be_visible()
+    expect(page.get_by_role('dialog').locator('input, select')).to_have_count(0)
+    with page.expect_response(lambda response: '/confirm-purchased' in response.url) as recorded:
+        page.get_by_test_id('purchase-capture-submit').click()
+    assert recorded.value.status == 200
+    assert recorded.value.json()['captured'] == 1
+    expect(page.get_by_test_id('purchase-message')).to_contain_text('1 purchase recorded')
+    apples_row = page.get_by_test_id(f"item-row-{data['item_ids']['apples']}")
+    expect(apples_row.get_by_role('img', name='Purchase recorded')).to_be_visible()
+    expect(apples_row.get_by_role('button', name='Mark pending')).to_be_visible()
+    expect(capture).to_be_disabled()
+    page.get_by_test_id('store-filter-trigger').click()
+    page.get_by_test_id(f"store-filter-{data['store_ids']['market']}").click()
+    expect(capture).to_have_text('Confirm Purchases (1)')
+    capture.click()
+    expect(page.get_by_test_id(f"purchase-review-{data['item_ids']['apples']}")).to_have_count(0)
+    page.get_by_test_id('purchase-capture-submit').click()
+    bread_row = page.get_by_test_id(f"item-row-{data['item_ids']['bread']}")
+    expect(bread_row.get_by_role('img', name='Purchase recorded')).to_be_visible()
+    expect(capture).to_be_disabled()
+    page.get_by_test_id('store-filter-clear').click()
+    apples_row.get_by_role('button', name='Mark pending').click()
+    expect(apples_row.get_by_test_id('purchased-item-indicator')).to_have_count(0)
+    apples_row.get_by_role('button', name='Mark done').click()
+    expect(capture).to_have_text('Confirm Purchases (1)')
+    page.reload(wait_until='domcontentloaded')
+    expect(apples_row.get_by_test_id('purchased-item-indicator')).to_have_count(0)
+    expect(bread_row.get_by_role('img', name='Purchase recorded')).to_be_visible()
+
+
+def test_purchase_capture_retry_survives_lost_response(
+    browser_page, live_server, seeded_store_persistence_data, app,
+):
+    expect = pytest.importorskip('playwright.sync_api').expect
+    data = seeded_store_persistence_data
+    with app.app_context():
+        db.session.get(Item, data['item_ids']['apples']).checked = True
+        db.session.commit()
+    page = browser_page
+    page.goto(f'{live_server}/login', wait_until='domcontentloaded')
+    page.locator('#email').fill(data['email'])
+    page.locator('#password').fill(data['password'])
+    page.get_by_role('button', name='Sign In').click()
+    page.get_by_test_id('confirm-purchases').click()
+    requests = []
+
+    def lose_response(route):
+        requests.append(route.request.post_data_json)
+        response = route.fetch()
+        assert response.status == 200
+        route.abort()
+
+    page.route('**/api/items/confirm-purchased', lose_response)
+    page.get_by_test_id('purchase-capture-submit').click()
+    expect(page.get_by_test_id('purchase-message')).to_contain_text('Failed to fetch')
+    page.unroute('**/api/items/confirm-purchased', lose_response)
+    page.reload(wait_until='domcontentloaded')
+    capture = page.get_by_test_id('confirm-purchases')
+    expect(capture).to_have_text('Retry Purchase Confirmation')
+    expect(capture).to_be_enabled()
+    capture.click()
+    expect(page.get_by_role('dialog').get_by_role('button', name='Undo', exact=True)).to_be_disabled()
+    with page.expect_response(lambda response: '/confirm-purchased' in response.url) as retried:
+        page.get_by_test_id('purchase-capture-submit').click()
+    assert retried.value.status == 200
+    assert retried.value.request.post_data_json == requests[0]
+    expect(page.get_by_test_id('purchase-message')).to_contain_text('1 purchase recorded')
+    expect(capture).to_be_disabled()
+
+
+@pytest.mark.parametrize('width', [390, 1280])
+def test_purchase_dialog_undo_unchecks_and_excludes_item(
+    browser_page, live_server, seeded_store_persistence_data, app, width,
+):
+    expect = pytest.importorskip('playwright.sync_api').expect
+    data = seeded_store_persistence_data
+    with app.app_context():
+        for item_id in data['item_ids'].values():
+            db.session.get(Item, item_id).checked = True
+        db.session.commit()
+    page = browser_page
+    page.set_viewport_size({'width': width, 'height': 900})
+    page.goto(f'{live_server}/login', wait_until='domcontentloaded')
+    page.locator('#email').fill(data['email'])
+    page.locator('#password').fill(data['password'])
+    page.get_by_role('button', name='Sign In').click()
+    page.get_by_test_id('confirm-purchases').click()
+    apples_review = page.get_by_test_id(f"purchase-review-{data['item_ids']['apples']}")
+    apples_review.get_by_role('button', name='Undo', exact=True).click()
+    expect(apples_review).to_have_count(0)
+    with app.app_context():
+        apples = db.session.get(Item, data['item_ids']['apples'])
+        assert apples.checked is False
+        assert apples.purchased_at is None
+    with page.expect_response(lambda response: '/confirm-purchased' in response.url) as captured:
+        page.get_by_test_id('purchase-capture-submit').click()
+    assert captured.value.json()['captured'] == 1
+    assert [item['id'] for item in captured.value.json()['items']] == [data['item_ids']['bread']]
+    expect(page.get_by_test_id('purchase-message')).to_contain_text('1 purchase recorded')
+    apples_row = page.get_by_test_id(f"item-row-{data['item_ids']['apples']}")
+    apples_row.get_by_role('button', name='Mark done').click()
+    page.get_by_test_id('confirm-purchases').click()
+    page.get_by_role('dialog').get_by_role('button', name='Undo', exact=True).click()
+    expect(page.get_by_role('dialog').get_by_role('button', name='Undo', exact=True)).to_have_count(0)
+    expect(page.get_by_test_id('purchase-capture-submit')).to_be_disabled()
+    page.get_by_role('dialog').get_by_role('button', name='Close', exact=True).click()
+    page.reload(wait_until='domcontentloaded')
+    expect(apples_row.get_by_role('button', name='Mark done')).to_be_visible()
+    expect(page.get_by_test_id('confirm-purchases')).to_be_disabled()
+
+
+def test_most_purchased_settings_import_preserves_existing_items(
+    browser_page, live_server, seeded_store_persistence_data, app, monkeypatch,
+):
+    from datetime import datetime
+    import app.main as main
+
+    expect = pytest.importorskip('playwright.sync_api').expect
+    page = browser_page
+    data = seeded_store_persistence_data
+    with app.app_context():
+        for item_id in data['item_ids'].values():
+            db.session.get(Item, item_id).checked = True
+        db.session.commit()
+    monkeypatch.setattr(main, '_purchase_now', lambda: datetime(2026, 12, 1, 18))
+    page.goto(f'{live_server}/login', wait_until='domcontentloaded')
+    page.locator('#email').fill(data['email'])
+    page.locator('#password').fill(data['password'])
+    page.get_by_role('button', name='Sign In').click()
+    for day in [1, 2]:
+        monkeypatch.setattr(main, '_purchase_now', lambda: datetime(2026, 12, day, 18))
+        if day == 2:
+            for item_id in data['item_ids'].values():
+                row = page.get_by_test_id(f'item-row-{item_id}')
+                row.get_by_role('button', name='Mark pending').click()
+                row.get_by_role('button', name='Mark done').click()
+        page.get_by_test_id('confirm-purchases').click()
+        page.get_by_test_id('purchase-capture-submit').click()
+        expect(page.get_by_test_id('purchase-message')).to_contain_text('2 purchases recorded')
+        expect(page.get_by_test_id('confirm-purchases')).to_be_disabled()
+    with app.app_context():
+        db.session.delete(db.session.get(Item, data['item_ids']['apples']))
+        db.session.get(Item, data['item_ids']['bread']).quantity = 9
+        db.session.commit()
+    page.reload(wait_until='domcontentloaded')
+    open_settings(page)
+    page.get_by_test_id('settings-import-most-purchased').click()
+    expect(page.get_by_test_id('settings-import-most-purchased-message')).to_have_text(
+        '1 imported; 1 already on your list.'
+    )
+    page.get_by_test_id('settings-import-most-purchased').click()
+    expect(page.get_by_test_id('settings-import-most-purchased-message')).to_have_text(
+        '0 imported; 2 already on your list.'
+    )
+    with app.app_context():
+        assert Item.query.filter_by(name='Apples').count() == 1
+        bread = db.session.get(Item, data['item_ids']['bread'])
+        assert bread.quantity == 9
+        assert bread.checked is True
+
+
+@pytest.mark.parametrize('width', [390, 1280])
 def test_default_indicator_in_normal_list(browser_page, live_server, seeded_store_persistence_data, app, width):
     expect = pytest.importorskip('playwright.sync_api').expect
     with app.app_context():

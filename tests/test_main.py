@@ -10,14 +10,471 @@ def test_print_cookies_after_login_get(client):
     # This test always passes; it's for debug output only
     assert response.status_code == 200
 import io
+from datetime import datetime
 from decimal import Decimal
+from uuid import uuid4
 
 import app.main as main_module
 import pytest
 
 from app.db import db
 from app.main import build_database_uri, default_name_similarity, default_name_tokens, parse_price
-from app.models import AppSetting, AuditLog, DefaultItemTemplate, DefaultStoreTemplate, HouseholdMember, Item, Store, User
+from app.models import AppSetting, AuditLog, DefaultItemTemplate, DefaultStoreTemplate, HouseholdMember, Item, PurchaseBatch, PurchaseSnapshot, Store, User
+
+
+def purchase_request(items, *, token=None, offset=0):
+    return {
+        'items': [{'id': item['id'], 'version': item['version']} for item in items],
+        'capture_token': token or str(uuid4()),
+        'timezone_offset_minutes': offset,
+    }
+
+
+def test_purchase_snapshot_overrides_are_immutable_and_photo_remains_accessible(auth_client, auth_user, app):
+    with app.app_context():
+        original_store = Store(name='Planned', user_id=auth_user['id'])
+        actual_store = Store(name='Actual', user_id=auth_user['id'])
+        db.session.add_all([original_store, actual_store])
+        db.session.flush()
+        item = Item(name='Green Beans', quantity=2, unit='bag', category='Produce',
+                    sort_order=30, price=Decimal('2.00'), checked=True,
+                    store_id=original_store.id, user_id=auth_user['id'])
+        db.session.add(item)
+        db.session.commit()
+        item_id, planned_id, actual_id = item.id, original_store.id, actual_store.id
+    uploaded = auth_client.post(f'/api/items/{item_id}/photo', data={
+        'photo': (io.BytesIO(b'purchase-photo'), 'beans.png'),
+    })
+    live = uploaded.get_json()
+    body = purchase_request([live])
+    body['items'][0].update(store_id=actual_id, price='4.555')
+    response = auth_client.post('/api/items/confirm-purchased', json=body)
+    assert response.status_code == 200
+    result = response.get_json()
+    assert set(result) == {'capture_id', 'purchased_at', 'purchase_date', 'captured', 'items'}
+    assert result['captured'] == 1
+    captured = result['items'][0]
+    assert captured['checked'] is True
+    assert captured['version'] == live['version'] + 1
+    assert captured['purchased_at'] == result['purchased_at']
+    assert captured['purchased_at'].endswith('+00:00')
+    assert (captured['store_id'], captured['price']) == (planned_id, 2)
+    assert auth_client.delete(f'/api/items/{item_id}/photo').status_code == 200
+    assert auth_client.delete(f'/api/items/{item_id}').status_code == 204
+    with app.app_context():
+        actual_store = db.session.get(Store, actual_id)
+        actual_store.name = 'Renamed'
+        db.session.commit()
+        snapshot = PurchaseSnapshot.query.one()
+        assert (snapshot.name, snapshot.quantity, snapshot.unit, snapshot.category, snapshot.sort_order) == (
+            'Green Beans', 2, 'bag', 'Produce', 30,
+        )
+        assert (snapshot.price, snapshot.store_id, snapshot.store_name, snapshot.photo_url) == (
+            Decimal('4.56'), actual_id, 'Actual', live['photo_url'],
+        )
+        assert snapshot.checked is True
+        assert snapshot.version == live['version']
+        assert PurchaseBatch.query.one().confirmed_by_user_id == auth_user['id']
+        db.session.delete(actual_store)
+        db.session.commit()
+        assert PurchaseSnapshot.query.count() == 1
+    assert auth_client.get(live['photo_url']).data == b'purchase-photo'
+
+
+def test_purchase_explicit_per_store_capture_and_new_checked_cycle(auth_client, auth_user, app):
+    with app.app_context():
+        items = [Item(name=name, user_id=auth_user['id'], checked=True) for name in ('First', 'Second')]
+        db.session.add_all(items)
+        db.session.commit()
+        first_id, second_id = [item.id for item in items]
+    first = {'id': first_id, 'version': 1}
+    second = {'id': second_id, 'version': 1}
+    captured = auth_client.post('/api/items/confirm-purchased', json=purchase_request([first])).get_json()['items'][0]
+    with app.app_context():
+        assert db.session.get(Item, second_id).purchased_at is None
+    response = auth_client.post('/api/items/confirm-purchased', json=purchase_request([captured, second]))
+    assert response.status_code == 409
+    assert response.get_json() == {'error': 'item already purchased in this checked cycle'}
+    with app.app_context():
+        assert PurchaseSnapshot.query.count() == 1
+        assert db.session.get(Item, second_id).purchased_at is None
+    assert auth_client.post('/api/items/confirm-purchased', json=purchase_request([second])).status_code == 200
+    unchecked = auth_client.patch(f'/api/items/{first_id}', json={
+        'checked': False, 'version': captured['version'],
+    }).get_json()
+    assert unchecked['purchased_at'] is None
+    checked = auth_client.patch(f'/api/items/{first_id}', json={
+        'checked': True, 'version': unchecked['version'],
+    }).get_json()
+    assert auth_client.post('/api/items/confirm-purchased', json=purchase_request([checked])).status_code == 200
+    with app.app_context():
+        assert PurchaseSnapshot.query.filter_by(item_id=first_id).count() == 2
+
+
+def test_purchase_retry_token_and_current_state(auth_client, auth_user, app):
+    with app.app_context():
+        item = Item(name='Retry', user_id=auth_user['id'], checked=True)
+        db.session.add(item)
+        db.session.commit()
+        item_id = item.id
+    body = purchase_request([{'id': item_id, 'version': 1}])
+    original = auth_client.post('/api/items/confirm-purchased', json=body).get_json()
+    assert auth_client.post('/api/items/confirm-purchased', json=body).get_json() == original
+    current = auth_client.patch(f'/api/items/{item_id}', json={'checked': False}).get_json()
+    retry = auth_client.post('/api/items/confirm-purchased', json=body).get_json()
+    assert retry['capture_id'] == original['capture_id']
+    assert retry['items'] == [current]
+    body['items'][0]['price'] = '8.00'
+    mismatch = auth_client.post('/api/items/confirm-purchased', json=body)
+    assert mismatch.status_code == 409
+    assert mismatch.get_json() == {'error': 'capture_token already used for a different request'}
+    with app.app_context():
+        assert PurchaseBatch.query.count() == 1
+        assert PurchaseSnapshot.query.count() == 1
+
+
+def test_purchase_reset_handles_coalesced_offline_uncheck_and_recheck(auth_client, auth_user, app):
+    with app.app_context():
+        item = Item(name='Offline Cycle', user_id=auth_user['id'], checked=True)
+        db.session.add(item)
+        db.session.commit()
+        item_id = item.id
+    captured = auth_client.post('/api/items/confirm-purchased', json=purchase_request([
+        {'id': item_id, 'version': 1},
+    ])).get_json()['items'][0]
+    invalid = auth_client.patch(f'/api/items/{item_id}', json={'checked': True, 'reset_purchase': 'true'})
+    assert invalid.status_code == 400
+    assert invalid.get_json() == {'error': 'reset_purchase must be a boolean'}
+    current = auth_client.patch(f'/api/items/{item_id}', json={
+        'checked': True, 'reset_purchase': True, 'version': captured['version'],
+    }).get_json()
+    assert current['checked'] is True
+    assert current['purchased_at'] is None
+    assert current['version'] == captured['version'] + 1
+    assert auth_client.post('/api/items/confirm-purchased', json=purchase_request([current])).status_code == 200
+    with app.app_context():
+        assert PurchaseSnapshot.query.count() == 2
+
+
+@pytest.mark.parametrize('failure', ['stale', 'ownership', 'unchecked', 'store'])
+def test_purchase_rejection_is_atomic(auth_client, auth_user, create_user, app, failure):
+    other = create_user('purchase-other@example.com')
+    with app.app_context():
+        first = Item(name='Valid', user_id=auth_user['id'], checked=True)
+        invalid = Item(name='Invalid', user_id=other['id'] if failure == 'ownership' else auth_user['id'],
+                       checked=failure != 'unchecked')
+        store = Store(name='Private', user_id=other['id'])
+        db.session.add_all([first, invalid, store])
+        db.session.commit()
+        first_id, invalid_id, store_id = first.id, invalid.id, store.id
+    body = purchase_request([{'id': first_id, 'version': 1}, {
+        'id': invalid_id, 'version': 2 if failure == 'stale' else 1,
+    }])
+    if failure == 'store':
+        body['items'][1]['store_id'] = store_id
+    response = auth_client.post('/api/items/confirm-purchased', json=body)
+    errors = {
+        'stale': (409, 'item modified by another user'),
+        'ownership': (404, 'item not found'),
+        'unchecked': (409, 'item must be checked'),
+        'store': (400, 'store_id must reference an existing store'),
+    }
+    assert response.status_code == errors[failure][0]
+    assert response.get_json() == {'error': errors[failure][1]}
+    with app.app_context():
+        assert PurchaseBatch.query.count() == PurchaseSnapshot.query.count() == 0
+        assert (db.session.get(Item, first_id).version, db.session.get(Item, first_id).purchased_at) == (1, None)
+
+
+@pytest.mark.parametrize('offset,expected_date', [(300, '2026-01-01'), (-120, '2026-01-02')])
+def test_purchase_local_date_uses_browser_offset(auth_client, auth_user, app, monkeypatch, offset, expected_date):
+    monkeypatch.setattr(main_module, '_purchase_now', lambda: datetime(2026, 1, 2, 1, 0))
+    with app.app_context():
+        item = Item(name='Date', user_id=auth_user['id'], checked=True)
+        db.session.add(item)
+        db.session.commit()
+        item_id = item.id
+    result = auth_client.post('/api/items/confirm-purchased', json=purchase_request([
+        {'id': item_id, 'version': 1},
+    ], offset=offset)).get_json()
+    assert result['purchase_date'] == expected_date
+    assert result['purchased_at'] == '2026-01-02T01:00:00+00:00'
+
+
+@pytest.mark.parametrize(
+    ('distinct_days', 'expected_imported'),
+    [(1, 0), (2, 1), (3, 1)],
+    ids=['one-day-does-not-qualify', 'two-days-qualify', 'three-days-qualify'],
+)
+def test_most_purchased_qualification_over_distinct_days(
+    auth_client, monkeypatch, distinct_days, expected_imported,
+):
+    created = auth_client.post('/api/items', json={'name': 'Weekly Rice', 'unit': 'bag'})
+    assert created.status_code == 201
+    item_id = created.get_json()['id']
+    clock = [datetime(2026, 6, 1, 12)]
+    monkeypatch.setattr(main_module, '_purchase_now', lambda: clock[0])
+
+    for day in range(1, distinct_days + 1):
+        clock[0] = datetime(2026, 6, day, 12)
+        updated = auth_client.patch(f'/api/items/{item_id}', json={
+            'checked': True, 'quantity': day, 'price': str(day),
+        })
+        assert updated.status_code == 200
+        captured = auth_client.post(
+            '/api/items/confirm-purchased', json=purchase_request([updated.get_json()]),
+        )
+        assert captured.status_code == 200
+        assert captured.get_json()['purchase_date'] == f'2026-06-{day:02d}'
+        if day < distinct_days:
+            unchecked = auth_client.patch(f'/api/items/{item_id}', json={'checked': False})
+            assert unchecked.status_code == 200
+
+    assert auth_client.delete(f'/api/items/{item_id}').status_code == 204
+    imported = auth_client.post('/api/account/import-most-purchased')
+    assert imported.status_code == 200
+    assert imported.get_json() == {'imported': expected_imported, 'skipped': 0}
+    listed = auth_client.get('/api/items')
+    assert listed.status_code == 200
+    items = listed.get_json()
+    assert len(items) == expected_imported
+    if expected_imported:
+        item = items[0]
+        assert (item['name'], item['quantity'], item['unit'], item['price']) == (
+            'Weekly Rice', distinct_days, 'bag', distinct_days,
+        )
+        assert item['checked'] is False
+        assert item['purchased_at'] is None
+    repeated = auth_client.post('/api/account/import-most-purchased')
+    assert repeated.status_code == 200
+    assert repeated.get_json() == {'imported': 0, 'skipped': expected_imported}
+
+
+def test_most_purchased_distinct_dates_reconciles_template_and_preserves_existing(
+    auth_client, auth_user, app, monkeypatch,
+):
+    with app.app_context():
+        item = Item(name='Green Beans', user_id=auth_user['id'], checked=True, quantity=2, unit='bag',
+                    price=Decimal('3.00'), category='Produce', photo_url='/static/beans.jpg')
+        db.session.add(item)
+        db.session.commit()
+        item_id = item.id
+    clock = [datetime(2026, 1, 1, 12)]
+    monkeypatch.setattr(main_module, '_purchase_now', lambda: clock[0])
+    current = {'id': item_id, 'version': 1}
+    for index in range(3):
+        current = auth_client.post('/api/items/confirm-purchased', json=purchase_request([current])).get_json()['items'][0]
+        if index == 1:
+            with app.app_context():
+                template = DefaultItemTemplate(name='Beans Green')
+                db.session.add(template)
+                db.session.flush()
+                db.session.get(Item, item_id).template_item_id = template.id
+                db.session.commit()
+                template_id = template.id
+        assert auth_client.delete(f'/api/items/{item_id}').status_code == 204
+        if index == 0:
+            assert auth_client.post('/api/account/import-most-purchased').get_json() == {'imported': 0, 'skipped': 0}
+        if index == 1:
+            assert auth_client.post('/api/account/import-most-purchased').get_json() == {'imported': 0, 'skipped': 0}
+            clock[0] = datetime(2026, 1, 2, 12)
+        if index < 2:
+            with app.app_context():
+                item = Item(name=' Beans, GREEN! ', user_id=auth_user['id'], checked=True,
+                            quantity=5, unit='box', price=Decimal('7.00'), category='Produce',
+                            photo_url='/static/latest.jpg',
+                            template_item_id=template_id if index == 1 else None)
+                db.session.add(item)
+                db.session.commit()
+                item_id = item.id
+            current = {'id': item_id, 'version': 1}
+    assert auth_client.post('/api/account/import-most-purchased').get_json() == {'imported': 1, 'skipped': 0}
+    with app.app_context():
+        imported = Item.query.one()
+        assert (imported.template_item_id, imported.quantity, imported.unit, imported.price, imported.photo_url) == (
+            template_id, 5, 'box', Decimal('7.00'), '/static/latest.jpg',
+        )
+        assert imported.checked is False
+        assert imported.purchased_at is None
+        imported.name = 'GREEN BEANS'
+        imported.quantity = 9
+        imported.checked = True
+        db.session.commit()
+        imported_id = imported.id
+    assert auth_client.post('/api/account/import-most-purchased').get_json() == {'imported': 0, 'skipped': 1}
+    with app.app_context():
+        existing = db.session.get(Item, imported_id)
+        assert (existing.name, existing.quantity, existing.checked) == ('GREEN BEANS', 9, True)
+
+
+def test_purchase_endpoints_require_authentication(client):
+    for url in ('/api/items/confirm-purchased', '/api/account/import-most-purchased'):
+        response = client.post(url, json={})
+        assert response.status_code == 401
+        assert response.get_json() == {'error': 'authentication required'}
+
+
+@pytest.mark.parametrize('changes,error', [
+    ({'items': []}, 'items must be a non-empty list'),
+    ({'items': [{'id': 1, 'version': True}]}, 'each item must include integer id and version'),
+    ({'items': [{'id': 1, 'version': 1}, {'id': 1, 'version': 1}]},
+     'item ids must be unique and ids and versions must be positive'),
+    ({'capture_token': 'invalid'}, 'capture_token must be a UUID string'),
+    ({'timezone_offset_minutes': True}, 'timezone_offset_minutes must be an integer between -1440 and 1440'),
+])
+def test_purchase_body_validation(auth_client, changes, error):
+    body = purchase_request([{'id': 1, 'version': 1}])
+    body.update(changes)
+    response = auth_client.post('/api/items/confirm-purchased', json=body)
+    assert response.status_code == 400
+    assert response.get_json() == {'error': error}
+
+
+def test_most_purchased_skips_default_import_and_resets_cycle_only_when_unchecked(
+    auth_client, auth_user, app, create_default_templates, monkeypatch,
+):
+    defaults = create_default_templates()
+    auth_client.post('/api/account/import-default-items')
+    with app.app_context():
+        original = Item.query.filter_by(template_item_id=defaults['item_id']).one()
+        original.checked = True
+        db.session.commit()
+        item_id = original.id
+    clock = [datetime(2026, 2, 1, 12)]
+    monkeypatch.setattr(main_module, '_purchase_now', lambda: clock[0])
+    for day in (1, 2):
+        with app.app_context():
+            item = db.session.get(Item, item_id)
+            current = {'id': item.id, 'version': item.version}
+        response = auth_client.post('/api/items/confirm-purchased', json=purchase_request([current]))
+        assert response.status_code == 200
+        if day == 1:
+            auth_client.patch(f'/api/items/{item_id}', json={'checked': False})
+            auth_client.patch(f'/api/items/{item_id}', json={'checked': True})
+            clock[0] = datetime(2026, 2, 2, 12)
+    # Importing defaults intentionally unchecks an already-linked default item.
+    auth_client.post('/api/account/import-default-items')
+    with app.app_context():
+        item = db.session.get(Item, item_id)
+        assert item.checked is False
+        assert item.purchased_at is None
+        item.name = 'My Apples'
+        item.checked = True
+        item.price = Decimal('12.00')
+        item.quantity = 8
+        db.session.commit()
+        before = (item.name, item.checked, item.price, item.quantity, item.version, item.sort_order)
+    assert auth_client.post('/api/account/import-most-purchased').get_json() == {'imported': 0, 'skipped': 1}
+    with app.app_context():
+        item = db.session.get(Item, item_id)
+        assert (item.name, item.checked, item.price, item.quantity, item.version, item.sort_order) == before
+
+
+def test_most_purchased_household_scope_and_deleted_live_references(
+    auth_client, auth_user, create_user, create_household, app,
+):
+    household = create_household(auth_user['id'])
+    other = create_user('history-other@example.com')
+    private = create_household(other['id'])
+    with app.app_context():
+        store = Store(name='Gone', user_id=auth_user['id'], household_id=household['household_id'])
+        template = DefaultItemTemplate(name='Gone Template')
+        db.session.add_all([store, template])
+        db.session.flush()
+        store_id, template_id = store.id, template.id
+        for household_id, name in ((household['household_id'], 'Zucchini'), (private['household_id'], 'Private')):
+            for day in (1, 2):
+                batch = PurchaseBatch(
+                    household_id=household_id, confirmed_by_user_id=auth_user['id'],
+                    capture_token=str(uuid4()), request_json='{}', response_json='{}',
+                    purchased_at=datetime(2026, 3, day, 12), purchase_date=datetime(2026, 3, day).date(),
+                    timezone_offset_minutes=0,
+                )
+                db.session.add(batch)
+                db.session.flush()
+                db.session.add(PurchaseSnapshot(
+                    batch_id=batch.id, item_id=999, template_item_id=template_id, store_id=store_id,
+                    store_name='Gone', name=name, quantity=4, unit='bag', category='Produce',
+                    price=Decimal('5.00'), sort_order=10, version=1, checked=True,
+                ))
+        db.session.add(Item(name='Existing', user_id=auth_user['id'], household_id=household['household_id'],
+                            sort_order=90, checked=True))
+        db.session.delete(template)
+        db.session.delete(store)
+        db.session.commit()
+    assert auth_client.post('/api/account/import-most-purchased').get_json() == {'imported': 1, 'skipped': 0}
+    with app.app_context():
+        assert Item.query.filter_by(name='Private').count() == 0
+        item = Item.query.filter_by(name='Zucchini').one()
+        assert (item.store_id, item.template_item_id, item.sort_order, item.checked) == (None, None, 100, False)
+        # A name-normalized live match also prevents imports without a template.
+        item.name = 'ZUCCHINI!'
+        db.session.commit()
+    assert auth_client.post('/api/account/import-most-purchased').get_json() == {'imported': 0, 'skipped': 1}
+
+
+@pytest.mark.parametrize('link_before_second_capture', [True, False])
+def test_most_purchased_reconciles_renamed_source_item(
+    auth_client, auth_user, app, monkeypatch, link_before_second_capture,
+):
+    with app.app_context():
+        template = DefaultItemTemplate(name='New Name')
+        item = Item(name='Old Name', user_id=auth_user['id'], checked=True)
+        db.session.add_all([template, item])
+        db.session.commit()
+        template_id, item_id = template.id, item.id
+    clock = [datetime(2026, 4, 1, 12)]
+    monkeypatch.setattr(main_module, '_purchase_now', lambda: clock[0])
+    assert auth_client.post('/api/items/confirm-purchased', json=purchase_request([
+        {'id': item_id, 'version': 1},
+    ])).status_code == 200
+    auth_client.patch(f'/api/items/{item_id}', json={'name': 'New Name', 'checked': False})
+    current = auth_client.patch(f'/api/items/{item_id}', json={'checked': True}).get_json()
+    if link_before_second_capture:
+        with app.app_context():
+            db.session.get(Item, item_id).template_item_id = template_id
+            db.session.commit()
+    clock[0] = datetime(2026, 4, 2, 12)
+    assert auth_client.post('/api/items/confirm-purchased', json=purchase_request([current])).status_code == 200
+    if not link_before_second_capture:
+        with app.app_context():
+            db.session.get(Item, item_id).template_item_id = template_id
+            db.session.commit()
+    assert auth_client.post('/api/account/import-most-purchased').get_json() == {'imported': 0, 'skipped': 1}
+    if link_before_second_capture:
+        auth_client.delete(f'/api/items/{item_id}')
+        assert auth_client.post('/api/account/import-most-purchased').get_json() == {'imported': 1, 'skipped': 0}
+        with app.app_context():
+            imported = Item.query.one()
+            assert (imported.name, imported.template_item_id) == ('New Name', template_id)
+            assert PurchaseSnapshot.query.order_by(PurchaseSnapshot.id).first().name == 'Old Name'
+
+
+def test_most_purchased_keeps_ambiguous_unlinked_name_separate(
+    auth_client, auth_user, create_household, app,
+):
+    household_id = create_household(auth_user['id'])['household_id']
+    with app.app_context():
+        templates = [DefaultItemTemplate(name='Variant A'), DefaultItemTemplate(name='Variant B')]
+        db.session.add_all(templates)
+        db.session.flush()
+        rows = [(None, 101, 1), (None, 102, 2), (templates[0].id, 103, 1), (templates[1].id, 104, 2)]
+        for template_id, source_id, day in rows:
+            batch = PurchaseBatch(
+                household_id=household_id, confirmed_by_user_id=auth_user['id'], capture_token=str(uuid4()),
+                request_json='{}', response_json='{}', purchased_at=datetime(2026, 5, day),
+                purchase_date=datetime(2026, 5, day).date(), timezone_offset_minutes=0,
+            )
+            db.session.add(batch)
+            db.session.flush()
+            db.session.add(PurchaseSnapshot(
+                batch_id=batch.id, item_id=source_id, template_item_id=template_id, name='Same Name',
+                sort_order=10, price=Decimal('1.00'), checked=True, version=1,
+            ))
+        db.session.commit()
+    assert auth_client.post('/api/account/import-most-purchased').get_json() == {'imported': 1, 'skipped': 0}
+    with app.app_context():
+        assert Item.query.one().template_item_id is None
 
 
 @pytest.mark.parametrize(
@@ -674,6 +1131,7 @@ def test_items_api_creates_and_lists_items(auth_client, app):
         'store_id': None,
         'price': 2.35,
         'checked': False,
+        'purchased_at': None,
         'version': 1,
         'template_item_id': None,
         'is_default': False,
