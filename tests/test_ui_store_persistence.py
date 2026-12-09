@@ -17,6 +17,64 @@ def open_settings(page):
     page.get_by_role('heading', name='Settings').wait_for()
 
 
+@pytest.mark.parametrize('width', [320, 390, 768, 1280])
+@pytest.mark.parametrize('admin', [False, True])
+def test_header_compacts_mobile_and_preserves_desktop(
+    browser_page, live_server, create_user, width, admin,
+):
+    expect = pytest.importorskip('playwright.sync_api').expect
+    user = create_user('header-layout-user-with-long-email@example.com', admin=admin)
+    page = browser_page
+    page.set_viewport_size({'width': width, 'height': 900})
+    page.goto(f'{live_server}/login', wait_until='domcontentloaded')
+    page.locator('#email').fill(user['email'])
+    page.locator('#password').fill(user['password'])
+    page.get_by_role('button', name='Sign In').click()
+    header = page.get_by_role('banner')
+    expect(header).to_be_visible()
+    expect(header.get_by_text(user['email'], exact=True)).to_be_visible()
+    expect(header.get_by_text('Signed in', exact=True)).to_have_count(0)
+    logout = header.get_by_role('button', name='Log out', exact=True)
+    expect(logout.locator('svg:visible')).to_have_count(1)
+    expect(logout).to_have_attribute('title', 'Log out')
+    controls = [
+        header.get_by_test_id('confirm-purchases'),
+        header.get_by_role('button', name='Log out', exact=True),
+    ]
+    if admin:
+        controls.append(header.get_by_role('link', name='Admin', exact=True))
+    for control in controls:
+        expect(control).to_be_visible()
+        bounds = control.bounding_box()
+        assert 0 <= bounds['x'] and bounds['x'] + bounds['width'] <= width
+    if width < 640:
+        assert header.bounding_box()['height'] <= 80
+        title_bounds = header.get_by_role('heading', name='Grocery List').bounding_box()
+        email_bounds = header.get_by_text(user['email'], exact=True).bounding_box()
+        assert title_bounds['y'] + title_bounds['height'] <= email_bounds['y']
+        assert all(control.bounding_box()['height'] >= 44 for control in controls)
+    else:
+        layout = header.evaluate("""element => {
+            const styles = getComputedStyle(element);
+            return {display: styles.display, direction: styles.flexDirection,
+                    paddingTop: styles.paddingTop, paddingBottom: styles.paddingBottom};
+        }""")
+        assert layout == {'display': 'flex', 'direction': 'row', 'paddingTop': '12px', 'paddingBottom': '12px'}
+        assert header.get_by_test_id('confirm-purchases').evaluate(
+            'element => getComputedStyle(element).fontSize'
+        ) == '14px'
+    assert header.evaluate('(element) => element.scrollWidth <= element.clientWidth')
+    control_bounds = [control.bounding_box() for control in controls]
+    for index, left in enumerate(control_bounds):
+        for right in control_bounds[index + 1:]:
+            assert (left['x'] + left['width'] <= right['x'] or
+                    right['x'] + right['width'] <= left['x'] or
+                    left['y'] + left['height'] <= right['y'] or
+                    right['y'] + right['height'] <= left['y'])
+    logout.click()
+    expect(page).to_have_url(f'{live_server}/login')
+
+
 @pytest.mark.parametrize('width', [390, 1280])
 def test_purchase_capture_per_store_and_recorded_icon(
     browser_page, live_server, seeded_store_persistence_data, app, width,

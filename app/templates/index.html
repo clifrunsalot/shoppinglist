@@ -67,8 +67,8 @@
     }
 
     .header-cart-badge {
-      width: 2.6rem;
-      height: 2.6rem;
+      width: 2.25rem;
+      height: 2.25rem;
       border-radius: 9999px;
       background: #0f172a;
       border: 1px solid rgba(255, 255, 255, 0.78);
@@ -84,6 +84,13 @@
       height: 1.55rem;
       color: #ffffff;
       display: block;
+    }
+
+    @media (min-width: 640px) {
+      .header-cart-badge {
+        width: 2.6rem;
+        height: 2.6rem;
+      }
     }
 
     .theme-filter {
@@ -290,47 +297,47 @@
   x-effect="syncDetailPanelSelection()" :data-theme="theme" x-cloak>
 
   <!-- TOP PANEL: fixed header -->
-  <header class="theme-header text-white px-4 py-3 flex flex-col items-stretch justify-between flex-shrink-0 shadow-md gap-3 sm:flex-row sm:items-center">
+  <header class="theme-header grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2 gap-y-1 px-3 py-1.5 text-white flex-shrink-0 shadow-md sm:flex sm:justify-between sm:gap-3 sm:px-4 sm:py-3">
     <div class="flex min-w-0 items-center gap-2">
-      <span class="header-cart-badge" aria-hidden="true">
-        <svg x-show="!hasDoneItems" class="header-cart-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+      <form method="post" action="{{ url_for('logout') }}" @submit.prevent="logoutAndClearOfflineShell($event)" class="shrink-0">
+        <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+        <button type="submit" aria-label="Log out" title="Log out"
+          class="header-cart-badge min-h-11 min-w-11 cursor-pointer transition hover:opacity-80 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white sm:min-h-0 sm:min-w-0">
+        <svg x-show="!hasDoneItems" aria-hidden="true" class="header-cart-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
           <circle cx="9" cy="20" r="1.5"></circle>
           <circle cx="18" cy="20" r="1.5"></circle>
           <path d="M2 3h2.8l2.2 10.2a2 2 0 0 0 2 1.6h8.9a2 2 0 0 0 1.9-1.5L21 7H7.2"></path>
         </svg>
-        <svg x-show="hasDoneItems" class="header-cart-icon" viewBox="0 0 20 20" fill="currentColor">
+        <svg x-show="hasDoneItems" aria-hidden="true" class="header-cart-icon" viewBox="0 0 20 20" fill="currentColor">
           <path d="M1.75 2.5a.75.75 0 000 1.5h1.35l1.84 8.004A2.25 2.25 0 007.132 14h6.986a2.25 2.25 0 002.193-1.746l1.12-4.75A1.25 1.25 0 0016.215 6H5.564L5.15 4.195A1.75 1.75 0 003.444 2.5H1.75zm6 13a1.25 1.25 0 11-2.5 0 1.25 1.25 0 012.5 0zm7.5 0a1.25 1.25 0 11-2.5 0 1.25 1.25 0 012.5 0z" />
           <path d="M8.15 9.95a.75.75 0 0 1 1.06 0l.56.56 1.52-1.52a.75.75 0 1 1 1.06 1.06l-2.05 2.05a.75.75 0 0 1-1.06 0L8.15 11a.75.75 0 0 1 0-1.06z" />
         </svg>
-      </span>
+        </button>
+      </form>
       <div class="min-w-0">
-        <h1 class="truncate text-xl font-bold tracking-tight leading-none">Grocery List</h1>
-        <p class="mt-0.5 truncate text-xs opacity-80" x-text="progressText"></p>
+        <h1 class="truncate text-sm font-bold tracking-tight leading-none sm:text-xl">Grocery List</h1>
+        <p class="mt-0.5 truncate text-[11px] opacity-80 sm:text-xs" x-text="progressText"></p>
       </div>
     </div>
-    <div class="flex flex-wrap items-center justify-between gap-2 sm:justify-end sm:gap-3">
+    <div class="contents sm:flex sm:min-w-0 sm:flex-wrap sm:items-center sm:justify-end sm:gap-3">
+      <div class="flex min-w-0 items-center gap-2 sm:contents">
       <button type="button" data-testid="confirm-purchases" @click="preparePurchaseCapture()"
         :disabled="purchaseSaving || connectionStatus !== 'online' || (!purchaseCandidates.length && !purchaseRequest)"
-        class="rounded-full border border-white/30 bg-white/10 px-3 py-2 text-sm font-semibold disabled:opacity-40"
+        :title="purchaseRequest ? 'Retry Purchase Confirmation' : `Confirm Purchases (${purchaseCandidates.length})`"
+        class="min-h-11 w-28 rounded-full border border-white/30 bg-white/10 px-2 py-1 text-xs font-semibold disabled:opacity-40 sm:min-h-0 sm:w-auto sm:px-3 sm:py-2 sm:text-sm"
         x-text="purchaseRequest ? 'Retry Purchase Confirmation' : `Confirm Purchases (${purchaseCandidates.length})`"></button>
       {% if current_user.is_admin %}
-      <a href="{{ url_for('admin_dashboard') }}" class="rounded-full border border-white/30 bg-white/10 px-3 py-1.5 text-xs font-semibold uppercase tracking-[0.2em] text-white transition hover:bg-white/20">
+      <a href="{{ url_for('admin_dashboard') }}" class="inline-flex min-h-11 shrink-0 items-center rounded-full border border-white/30 bg-white/10 px-2 text-xs font-semibold text-white transition hover:bg-white/20 sm:min-h-0 sm:px-3 sm:py-1.5 sm:uppercase sm:tracking-[0.2em]">
         Admin
       </a>
       {% endif %}
-      <div class="min-w-0 text-left leading-tight sm:block sm:text-right">
-        <div class="text-[10px] uppercase tracking-[0.2em] opacity-70">Signed in</div>
-        <div class="text-sm font-semibold max-w-[14rem] truncate">{{ current_user.email }}</div>
       </div>
-      <form method="post" action="{{ url_for('logout') }}" @submit.prevent="logoutAndClearOfflineShell($event)">
-        <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
-        <button type="submit" class="rounded-full border border-white/30 bg-white/10 px-3 py-1.5 text-xs font-semibold uppercase tracking-[0.2em] text-white transition hover:bg-white/20">
-          Log out
-        </button>
-      </form>
-      <div class="text-right leading-tight ml-auto sm:ml-0">
-        <div x-text="currentTime" class="font-mono text-sm font-semibold"></div>
-        <div x-text="currentDate" class="hidden font-mono text-xs opacity-75 sm:block"></div>
+      <div class="col-span-2 flex min-w-0 items-center justify-between gap-2 leading-tight sm:contents">
+        <div class="min-w-0 truncate text-[11px] font-semibold sm:max-w-[14rem] sm:text-right sm:text-sm" title="{{ current_user.email }}">{{ current_user.email }}</div>
+        <div class="shrink-0 text-right">
+          <div x-text="currentTime" class="font-mono text-[11px] font-semibold sm:text-sm"></div>
+          <div x-text="currentDate" class="hidden font-mono text-xs opacity-75 sm:block"></div>
+        </div>
       </div>
     </div>
   </header>
