@@ -1292,6 +1292,55 @@ def test_photo_upload_is_resized_with_thumbnail(auth_client, auth_user, app):
     assert len(thumb.data) < len(full.data)
 
 
+def test_large_jpeg_is_normalized_without_full_resolution_decode(tmp_path):
+    import subprocess
+    import sys
+    from pathlib import Path
+    from PIL import Image
+
+    # A 48 MP phone photo previously needed ~600 MB, exceeding Render's 512 MB instances.
+    photo = tmp_path / 'camera.jpg'
+    Image.new('RGB', (8064, 6048), 'green').save(photo, format='JPEG', quality=90)
+    script = (
+        'import resource, sys\n'
+        'from app.images import normalize_photo\n'
+        'data = open(sys.argv[1], "rb").read()\n'
+        'scale = 1 if sys.platform == "darwin" else 1024\n'
+        'before = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss * scale\n'
+        'assert normalize_photo(data) is not None\n'
+        'print((resource.getrusage(resource.RUSAGE_SELF).ru_maxrss * scale - before) // (1024 * 1024))\n'
+    )
+    result = subprocess.run(
+        [sys.executable, '-c', script, str(photo)],
+        cwd=Path(__file__).resolve().parents[1], capture_output=True, text=True, check=True,
+    )
+    assert int(result.stdout.strip()) < 150
+
+
+def test_oversized_non_jpeg_photo_is_stored_without_decoding(auth_client, auth_user, app):
+    from PIL import Image
+    from app.models import ItemPhoto
+
+    source = io.BytesIO()
+    Image.new('RGB', (6000, 5000), 'white').save(source, format='PNG')
+    with app.app_context():
+        item = Item(name='Huge png', user_id=auth_user['id'])
+        db.session.add(item)
+        db.session.commit()
+        item_id = item.id
+    upload = auth_client.post(
+        f'/api/items/{item_id}/photo',
+        data={'photo': (io.BytesIO(source.getvalue()), 'huge.png')},
+        content_type='multipart/form-data',
+    )
+    assert upload.status_code == 200
+    with app.app_context():
+        photo = db.session.get(ItemPhoto, upload.get_json()['photo_url'].rsplit('/', 1)[1])
+        assert photo.content == source.getvalue()
+        assert photo.content_type == 'image/png'
+        assert photo.thumbnail is None
+
+
 def test_normalize_and_audit_photo_commands(auth_user, app):
     from PIL import Image
     from app.models import ItemPhoto
