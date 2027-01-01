@@ -217,6 +217,39 @@ def test_offline_add_then_delete_photo(browser_page, live_server, create_user, a
         assert db.session.get(Item, item_id).photo_url is None
 
 
+def test_large_camera_photo_is_downscaled_in_browser_before_upload(browser_page, live_server, create_user, app):
+    expect = pytest.importorskip('playwright.sync_api').expect
+    from PIL import Image, ImageFilter
+
+    # Camera JPEGs often exceed the 5 MB upload limit; the page must shrink them, which needs blob: images in the CSP.
+    source = io.BytesIO()
+    noise = Image.effect_noise((504, 378), 60).convert('RGB')
+    noise.resize((8064, 6048), Image.BICUBIC).filter(ImageFilter.GaussianBlur(2)).save(source, 'JPEG', quality=92)
+    assert source.tell() > 5 * 1024 * 1024
+    user = create_user('large-camera-photo@example.com')
+    with app.app_context():
+        item = Item(name='Crackers saltine', user_id=user['id'])
+        db.session.add(item)
+        db.session.commit()
+        item_id = item.id
+    page = browser_page
+    dialogs = []
+    page.on('dialog', lambda dialog: (dialogs.append(dialog.message), dialog.dismiss()))
+    page.goto(f'{live_server}/login', wait_until='domcontentloaded')
+    page.locator('#email').fill(user['email'])
+    page.locator('#password').fill(user['password'])
+    page.get_by_role('button', name='Sign In').click()
+    row = page.get_by_test_id(f'item-row-{item_id}')
+    expect(row).to_be_visible()
+    with page.expect_response(lambda response: response.url.endswith(f'/api/items/{item_id}/photo')) as upload:
+        with page.expect_file_chooser() as chooser:
+            row.get_by_role('button', name='Add item photo').click()
+        chooser.value.set_files({'name': 'IMG_0001.jpg', 'mimeType': 'image/jpeg', 'buffer': source.getvalue()})
+    assert upload.value.status == 200
+    assert dialogs == []
+    expect(row.locator('img')).to_be_visible()
+
+
 def test_authenticated_app_exposes_offline_shell_and_manifest(auth_client):
     page = auth_client.get('/')
     assert page.status_code == 200

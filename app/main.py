@@ -1959,7 +1959,7 @@ def create_app(config_overrides=None):
                 f"connect-src 'self'; "
                 f"worker-src 'self'; "
                 f"manifest-src 'self'; "
-                f"img-src 'self' data:; "
+                f"img-src 'self' data: blob:; "
                 f"font-src 'self'; "
                 f"base-uri 'self'; "
                 f"form-action 'self'; "
