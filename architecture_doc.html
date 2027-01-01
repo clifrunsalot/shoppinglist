@@ -154,18 +154,24 @@ sequenceDiagram
     participant UI as index.html
     participant API as Flask app.main
     participant DB as Postgres
+    participant IDB as IndexedDB (photos store)
     User->>UI: Choose a photo for an item
-    UI->>API: POST /api/items/ID/photo (X-Expected-Photo-Url header)
+    UI->>IDB: Queue photo with expected current photo_url
+    UI->>API: Sync queue: POST /api/items/ID/photo (X-Expected-Photo-Url)
     API->>DB: Lock item row in the user's household
-    alt Photo changed on another device
+    alt Item missing or outside household
+        API-->>UI: 404
+        UI-->>User: Banner: discard the saved photo change
+    else Photo changed on another device
         API-->>UI: 409 with current item
-        UI-->>User: Offer to keep server photo or use the local change
+        UI-->>User: Banner: use my offline change or keep server photo
     else Expected photo matches
         API->>DB: INSERT item_photos, set photo_url, version + 1
         API-->>UI: Updated item
+        UI->>IDB: Remove synced queue entry
     end
     UI->>API: GET /api/photos/PHOTO_ID
-    API-->>UI: Image bytes when visible to the user
+    API-->>UI: Image if used by a household item, default item, or purchase history
 </pre>
         </div>
     </div>
@@ -211,6 +217,9 @@ sequenceDiagram
     participant DB as Postgres
     User->>API: Request to /api/items (session cookie)
     API->>API: login_required checks the session
+    alt Not signed in
+        API-->>User: 401 authentication required
+    end
     API->>DB: get_or_create_household_for_user
     API->>DB: Match items by household_id, or legacy user_id with no household
     alt Item outside the user's scope
@@ -253,8 +262,9 @@ flowchart LR
     Ref --> DB
     House --> DB
     Admin --> DB
-    Auth --> Mail
-    House --> Mail
+    Auth -- verification email --> Mail
+    House -- invite and notify emails --> Mail
+    Admin -- temporary password on approval --> Mail
     Admin -. copies defaults to users .-> Ref
 </pre>
         </div>
@@ -356,11 +366,13 @@ sequenceDiagram
     User->>UI: Edit item (name, quantity, store, price, checked)
     UI->>UI: Apply optimistic update
     UI->>API: PATCH /api/items/ID {changes, version}
-    API->>DB: Load item in household scope
-    alt version does not match
+    API->>DB: Lock household, load item in household scope
+    alt Supplied version does not match
         API-->>UI: 409 item modified by another user, with current item
-        UI-->>User: Roll back to the latest server copy
-    else version matches
+        UI-->>User: Show server copy and "Your change was not saved"
+    else Other error
+        UI-->>User: Restore previous item and show error
+    else Version matches or omitted
         API->>DB: Apply changes, version + 1
         API-->>UI: Updated item
     end
