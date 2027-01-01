@@ -93,6 +93,7 @@ class ItemPhoto(db.Model):
     id = db.Column(db.String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
     content = db.Column(db.LargeBinary, nullable=False)
     content_type = db.Column(db.String(20), nullable=False)
+    thumbnail = db.Column(db.LargeBinary, nullable=True)
     created_at = db.Column(db.DateTime, default=_utcnow)
 
 

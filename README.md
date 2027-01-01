@@ -183,11 +183,15 @@ Administration and defaults
 - New photos are stored in the database and included in full database backups. Replaced and deleted photo records are retained, so database storage and backups can grow.
 - Downgrading the photo migration drops the photo table and permanently removes its contents; restore from a full backup if necessary.
 - Older photos may still be files under `app/static/uploads/items`. After upgrading the database, back up both the database and that directory, then run `flask import-legacy-photos` on a host where those files exist. The command keeps files, updates shared references, and reports missing files; restore missing files from backup and rerun it, or re-upload them. Render's ephemeral filesystem may already have lost older files.
+- Uploads are resized on the server (Pillow) to at most 1280px JPEG plus a 256px thumbnail, served with `?size=thumb`. Existing photos can be converted with `flask normalize-photos`, which overwrites originals, so take a database backup first. Undecodable uploads are stored unchanged.
+- `flask audit-photos` lists items, default items, and purchase snapshots whose photo file or database record is missing. The admin dashboard also flags default items with missing photos so they can be re-uploaded; re-uploading a default photo repoints list items that shared the old photo URL.
+- The browser app prefetches photo thumbnails into the `shopping-list-photos-v1` cache so they display offline, and resizes large images before upload.
 - Defaults-only exports contain photo URLs, not the database photo records; retain a full database backup too.
 - Tap an item's photo icon to select an image from your device's photo library or files.
   To change an existing image, tap it and choose **Replace**. The picker does not force
   camera capture; available library/camera options depend on the device and browser.
-  Supported images are JPG, PNG, and WebP, up to 5 MB.
+  Supported images are JPG, PNG, and WebP. On the shopping list, images up to 30 MB are resized
+  in the browser before upload; uploads themselves (including admin uploads) are limited to 5 MB.
 
 Cloud hosting
 
@@ -204,6 +208,10 @@ The Docker image now serves the app with Gunicorn, which is appropriate for clou
 Run the migration before starting code that uses database photos. To import old photos, run
 `flask import-legacy-photos` only in an environment that has the old upload files; it cannot
 recover files already missing from the host.
+
+After deploying the photo resizing change on Render, back up the database, then run from the
+Render Shell: `flask db upgrade`, `flask normalize-photos`, and `flask audit-photos`. Re-upload any
+photos the audit or the admin dashboard reports as missing.
 
 Restore runbook
 

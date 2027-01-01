@@ -452,7 +452,8 @@ def test_admin_can_choose_default_photo_from_library(
     with app.app_context():
         photo_url = db.session.get(DefaultItemTemplate, item_id).photo_url
         assert photo_url.startswith('/api/photos/')
-    assert page.request.get(f'{live_server}{photo_url}').body() == image
+    stored = page.request.get(f'{live_server}{photo_url}')
+    assert stored.ok and stored.headers['content-type'] == 'image/jpeg'
 
 
 def test_admin_default_items_use_desktop_panel_on_laptop_width(browser_page, live_server, seeded_admin_default_item_browser_data):

@@ -416,6 +416,17 @@
           <div>
             <h2 class="text-xl font-bold text-slate-950">Default Grocery List</h2>
             <p class="mt-1 text-sm text-slate-500">Mobile-first editing keeps the list compact, opens a focused item sheet when needed, and supports bulk delete without forcing admins to scroll through dozens of inline forms.</p>
+            {% if missing_photo_item_ids %}
+            <div data-testid="default-items-missing-photos" class="mt-3 rounded-2xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
+              <div class="font-semibold">{{ missing_photo_item_ids|length }} default item{{ ' needs' if missing_photo_item_ids|length == 1 else 's need' }} a photo re-uploaded</div>
+              <p class="mt-1">These photo files were lost from the server. Open each item and add the photo again; list items using the old photo update automatically.</p>
+              <div class="mt-2 flex flex-wrap gap-1.5">
+                {% for item in default_items if item.id in missing_photo_item_ids %}
+                <button type="button" data-missing-photo-open data-item-id="{{ item.id }}" class="rounded-full border border-amber-300 bg-white px-2.5 py-1 text-xs font-semibold text-amber-900">{{ item.name }}</button>
+                {% endfor %}
+              </div>
+            </div>
+            {% endif %}
           </div>
 
           <form method="post" action="{{ url_for('admin_create_default_item') }}" data-preserve-scroll-form data-scroll-target="default-items" class="mt-5 grid gap-3 rounded-2xl border border-slate-200 bg-slate-50 p-4 md:grid-cols-6">
@@ -497,8 +508,10 @@
                     <div class="min-w-0 flex-1">
                       <div class="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
                         <button type="button" data-testid="default-item-open-{{ item.id }}" data-default-item-open data-item-id="{{ item.id }}" class="min-w-0 flex-1 text-left">
-                          {% if item.photo_url %}
-                          <img src="{{ item.photo_url }}" alt="{{ item.name }}" class="mb-2 h-16 w-16 rounded-xl object-cover" loading="lazy" />
+                          {% if item.id in missing_photo_item_ids %}
+                          <span data-testid="default-item-photo-missing-{{ item.id }}" class="mb-2 flex h-16 w-16 items-center justify-center rounded-xl border border-dashed border-amber-300 bg-amber-50 text-center text-[10px] font-semibold uppercase leading-tight text-amber-800">Photo missing</span>
+                          {% elif item.photo_url %}
+                          <img src="{{ item.photo_url }}{{ '?size=thumb' if item.photo_url.startswith('/api/photos/') else '' }}" alt="{{ item.name }}" class="mb-2 h-16 w-16 rounded-xl object-cover" loading="lazy" />
                           {% endif %}
                           <div class="truncate text-base font-semibold text-slate-900">{{ item.name }}</div>
                           <div class="mt-2 flex flex-wrap gap-2 text-xs text-slate-500">
@@ -1723,6 +1736,14 @@
             selectedIds.add(itemId);
           }
           renderRows();
+        });
+      });
+
+      defaultItemsSection.querySelectorAll('[data-missing-photo-open]').forEach((button) => {
+        button.addEventListener('click', () => {
+          const itemId = button.getAttribute('data-item-id') || '';
+          setSelectedItem(itemId, { openMobile: !isDesktop() });
+          defaultItemRows.find((row) => row.getAttribute('data-item-id') === itemId)?.scrollIntoView({ block: 'center' });
         });
       });
 

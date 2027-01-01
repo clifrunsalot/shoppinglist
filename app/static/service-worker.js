@@ -1,5 +1,6 @@
 const SHELL_CACHE = 'shopping-list-shell-v1';
 const ASSET_CACHE = 'shopping-list-assets-v1';
+const PHOTO_CACHE = 'shopping-list-photos-v1';
 const SHELL_KEY = new URL('/__offline_shopping_list_shell__', self.location.origin).href;
 const CDN_HOSTS = new Set(['cdn.tailwindcss.com', 'cdn.jsdelivr.net']);
 const PRELOAD_URLS = [
@@ -24,7 +25,7 @@ self.addEventListener('activate', (event) => {
   event.waitUntil((async () => {
     const cacheNames = await caches.keys();
     await Promise.all(cacheNames
-      .filter(name => name.startsWith('shopping-list-') && ![SHELL_CACHE, ASSET_CACHE].includes(name))
+      .filter(name => name.startsWith('shopping-list-') && ![SHELL_CACHE, ASSET_CACHE, PHOTO_CACHE].includes(name))
       .map(name => caches.delete(name)));
     await self.clients.claim();
   })());
@@ -75,6 +76,31 @@ async function handleAssetRequest(request) {
   }
 }
 
+function photoCacheKeys(url) {
+  const thumb = new URL(url.pathname, url.origin);
+  thumb.searchParams.set('size', 'thumb');
+  const full = new URL(url.pathname, url.origin).href;
+  return url.searchParams.get('size') === 'thumb' ? [thumb.href, full] : [full, thumb.href];
+}
+
+// Photo IDs are immutable, so a cached copy is always current. Offline, fall back to the other size.
+async function handlePhotoRequest(request, url) {
+  const cache = await caches.open(PHOTO_CACHE);
+  const [exactKey, fallbackKey] = photoCacheKeys(url);
+  const cached = await cache.match(exactKey, { ignoreVary: true });
+  if (cached) return cached;
+  try {
+    const response = await fetch(request);
+    if (response.ok && response.headers.get('content-type')?.startsWith('image/')) {
+      await cache.put(exactKey, response.clone());
+    }
+    return response;
+  } catch (error) {
+    const fallback = await cache.match(fallbackKey, { ignoreVary: true });
+    return fallback || new Response('', { status: 503, statusText: 'Offline photo unavailable' });
+  }
+}
+
 self.addEventListener('fetch', (event) => {
   const request = event.request;
   const url = new URL(request.url);
@@ -83,6 +109,7 @@ self.addEventListener('fetch', (event) => {
       const responsePath = response.redirected ? new URL(response.url).pathname : '';
       if ((response.status >= 300 && response.status < 400) || responsePath === '/login') {
         await caches.delete(SHELL_CACHE);
+        await caches.delete(PHOTO_CACHE);
       }
       return response;
     }));
@@ -96,6 +123,11 @@ self.addEventListener('fetch', (event) => {
   if (url.origin === self.location.origin && url.pathname === '/' &&
       (request.mode === 'navigate' || request.headers.get('accept')?.includes('text/html'))) {
     event.respondWith(handleShellRequest(request));
+    return;
+  }
+
+  if (url.origin === self.location.origin && url.pathname.startsWith('/api/photos/')) {
+    event.respondWith(handlePhotoRequest(request, url));
     return;
   }
 

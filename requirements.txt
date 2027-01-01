@@ -6,6 +6,7 @@ Flask-SQLAlchemy==3.0.3
 Flask-Migrate==4.0.4
 gunicorn==23.0.0
 psycopg2-binary==2.9.10
+Pillow==11.3.0
 python-dotenv==1.0.1
 sendgrid==6.11.0
 resend==2.30.1

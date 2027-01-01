@@ -22,6 +22,7 @@ from werkzeug.exceptions import RequestEntityTooLarge
 from sqlalchemy import text
 
 from app.db import db, migrate
+from app.images import normalize_photo
 from app.models import AppSetting, AuditLog, DefaultCategoryTemplate, DefaultItemTemplate, DefaultStoreTemplate, Household, HouseholdInvite, HouseholdMember, Item, ItemPhoto, PurchaseBatch, PurchaseSnapshot, SignupToken, Store, User
 
 
@@ -884,9 +885,37 @@ def create_app(config_overrides=None):
         if not content or len(content) > MAX_REQUEST_BYTES:
             return None, error_response('photo must be nonempty and smaller than 5 MB', 400)
         photo = ItemPhoto(content=content, content_type=content_types[extension])
+        apply_normalized_photo(photo)
         db.session.add(photo)
         db.session.flush()
         return photo, None
+
+    def apply_normalized_photo(photo):
+        """Resize to a web-friendly JPEG and add a thumbnail; leaves undecodable bytes untouched."""
+        normalized = normalize_photo(photo.content)
+        if normalized is None:
+            return False
+        photo.content, photo.thumbnail = normalized
+        photo.content_type = 'image/jpeg'
+        return True
+
+    def missing_photo_urls(urls):
+        """Return the subset of photo URLs whose stored file or database row no longer exists."""
+        legacy_prefix = '/static/uploads/items/'
+        photo_ids = {url.removeprefix('/api/photos/') for url in urls if url.startswith('/api/photos/')}
+        existing_ids = {
+            photo_id for (photo_id,) in db.session.query(ItemPhoto.id).filter(ItemPhoto.id.in_(photo_ids))
+        } if photo_ids else set()
+        missing = set()
+        for url in urls:
+            if url.startswith('/api/photos/'):
+                if url.removeprefix('/api/photos/') not in existing_ids:
+                    missing.add(url)
+            elif url.startswith(legacy_prefix):
+                name = url.removeprefix(legacy_prefix)
+                if Path(name).name != name or not (Path(app.static_folder) / 'uploads' / 'items' / name).is_file():
+                    missing.add(url)
+        return missing
 
     def serialize_store(store):
         return {
@@ -1152,6 +1181,7 @@ def create_app(config_overrides=None):
                 missing += 1
                 continue
             photo = ItemPhoto(content=content, content_type=content_types[extension])
+            apply_normalized_photo(photo)
             db.session.add(photo)
             db.session.flush()
             new_url = f'/api/photos/{photo.id}'
@@ -1162,6 +1192,39 @@ def create_app(config_overrides=None):
         click.echo(f'Imported {imported} legacy photo(s); {missing} unavailable or invalid.')
         if missing:
             raise click.ClickException('Some legacy photos were not imported; restore their files and retry.')
+
+    @app.cli.command('normalize-photos')
+    def normalize_photos_command():
+        """Resize stored photos and create thumbnails for photos that do not have one yet."""
+        photo_ids = [photo_id for (photo_id,) in db.session.query(ItemPhoto.id).filter(ItemPhoto.thumbnail.is_(None))]
+        resized = skipped = saved_bytes = 0
+        for photo_id in photo_ids:
+            photo = db.session.get(ItemPhoto, photo_id)
+            before = len(photo.content)
+            if apply_normalized_photo(photo):
+                saved_bytes += before - len(photo.content)
+                resized += 1
+                db.session.commit()
+            else:
+                click.echo(f'Skipped undecodable photo {photo_id}', err=True)
+                skipped += 1
+            db.session.expunge_all()
+        click.echo(f'Normalized {resized} photo(s), saving {saved_bytes / (1024 * 1024):.1f} MB; skipped {skipped}.')
+
+    @app.cli.command('audit-photos')
+    def audit_photos_command():
+        """List items, default items, and purchase history whose photo file is missing."""
+        sources = (
+            ('Default item', DefaultItemTemplate.query.filter(DefaultItemTemplate.photo_url.isnot(None))),
+            ('List item', Item.query.filter(Item.photo_url.isnot(None))),
+            ('Purchase history', PurchaseSnapshot.query.filter(PurchaseSnapshot.photo_url.isnot(None))),
+        )
+        rows = [(label, record) for label, query in sources for record in query if record.photo_url]
+        missing = missing_photo_urls({record.photo_url for _, record in rows})
+        broken = [(label, record) for label, record in rows if record.photo_url in missing]
+        for label, record in broken:
+            click.echo(f'{label} #{record.id} {record.name}: {record.photo_url}')
+        click.echo(f'{len(broken)} photo reference(s) missing out of {len(rows)}.')
 
     @app.route('/healthz')
     def healthz():
@@ -1315,13 +1378,16 @@ def create_app(config_overrides=None):
         if deduplicate_default_item_templates():
             db.session.commit()
         protected_admin = get_protected_admin_user()
+        default_items = DefaultItemTemplate.query.order_by(db.func.lower(DefaultItemTemplate.name).asc(), DefaultItemTemplate.id.asc()).all()
+        missing_urls = missing_photo_urls({item.photo_url for item in default_items if item.photo_url})
         return render_template(
             'admin.html',
             users=User.query.order_by(User.email.asc()).all(),
             pending_users=User.query.filter_by(is_approved=False).order_by(User.created_at.desc()).all(),
             default_stores=DefaultStoreTemplate.query.order_by(*default_store_ordering()).all(),
             default_categories=DefaultCategoryTemplate.query.order_by(*default_category_ordering()).all(),
-            default_items=DefaultItemTemplate.query.order_by(db.func.lower(DefaultItemTemplate.name).asc(), DefaultItemTemplate.id.asc()).all(),
+            default_items=default_items,
+            missing_photo_item_ids={item.id for item in default_items if item.photo_url in missing_urls},
             protected_admin_user_id=protected_admin.id if protected_admin is not None else None,
             current_default_theme=get_default_theme(),
             theme_options=THEME_OPTIONS,
@@ -1652,7 +1718,14 @@ def create_app(config_overrides=None):
         item.sort_order = sort_order
         item.store_template_id = store_template_id
         if photo:
+            old_photo_url = item.photo_url
             item.photo_url = url_for('api_photo_get', photo_id=photo.id)
+            if old_photo_url:
+                # List items still showing the default's previous photo follow the replacement.
+                Item.query.filter(Item.photo_url == old_photo_url).update(
+                    {'photo_url': item.photo_url, 'version': db.func.coalesce(Item.version, 1) + 1},
+                    synchronize_session=False,
+                )
         record_audit('default_item.updated', 'default_item', f'Updated default item {name}.', actor=current_user, target_id=item.id, details={'before': previous, 'after': {'name': name, 'quantity': quantity, 'unit': unit, 'category': category, 'sort_order': sort_order, 'store_template_id': store_template_id, 'photo_url': item.photo_url}})
         db.session.commit()
         flash('Default item updated.', 'success')
@@ -1991,7 +2064,10 @@ def create_app(config_overrides=None):
             if historical is None:
                 return error_response('photo not found', 404)
         response = Response(photo.content, mimetype=photo.content_type)
-        response.headers['Cache-Control'] = 'private, no-store'
+        if request.args.get('size') == 'thumb' and photo.thumbnail:
+            response = Response(photo.thumbnail, mimetype='image/jpeg')
+        # Photo IDs are never reused for new content, so browsers may keep them indefinitely.
+        response.headers['Cache-Control'] = 'private, max-age=31536000, immutable'
         return response
 
     @app.route('/api/items/<int:item_id>/photo', methods=['POST'])

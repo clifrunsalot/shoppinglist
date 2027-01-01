@@ -1222,7 +1222,7 @@ def test_photo_storage_authorization_and_conflicts(auth_client, auth_user, app, 
     response = auth_client.get(photo_url)
     assert response.data == b'photo-bytes'
     assert response.content_type == 'image/png'
-    assert response.headers['Cache-Control'] == 'private, no-store'
+    assert response.headers['Cache-Control'] == 'private, max-age=31536000, immutable'
     other = create_user('other-photo@example.com')
     other_client = app.test_client()
     other_client.post('/login', data={'email': other['email'], 'password': other['password']})
@@ -1264,6 +1264,82 @@ def test_import_legacy_photos_preserves_shared_references(auth_user, app, tmp_pa
     result = app.test_cli_runner().invoke(args=['import-legacy-photos'])
     assert result.exit_code == 0
     assert 'Imported 1 legacy photo(s); 0 unavailable or invalid.' in result.output
+
+
+def test_photo_upload_is_resized_with_thumbnail(auth_client, auth_user, app):
+    from PIL import Image
+
+    source = io.BytesIO()
+    Image.new('RGBA', (3000, 2000), (200, 30, 30, 128)).save(source, format='PNG')
+    with app.app_context():
+        item = Item(name='Large photo', user_id=auth_user['id'])
+        db.session.add(item)
+        db.session.commit()
+        item_id = item.id
+    upload = auth_client.post(
+        f'/api/items/{item_id}/photo',
+        data={'photo': (io.BytesIO(source.getvalue()), 'large.png')},
+        content_type='multipart/form-data',
+    )
+    assert upload.status_code == 200
+    photo_url = upload.get_json()['photo_url']
+
+    full = auth_client.get(photo_url)
+    thumb = auth_client.get(f'{photo_url}?size=thumb')
+    assert full.content_type == thumb.content_type == 'image/jpeg'
+    assert Image.open(io.BytesIO(full.data)).size == (1280, 853)
+    assert Image.open(io.BytesIO(thumb.data)).size == (256, 171)
+    assert len(thumb.data) < len(full.data)
+
+
+def test_normalize_and_audit_photo_commands(auth_user, app):
+    from PIL import Image
+    from app.models import ItemPhoto
+
+    source = io.BytesIO()
+    Image.new('RGB', (2000, 1000), 'blue').save(source, format='JPEG', quality=95)
+    with app.app_context():
+        large = ItemPhoto(content=source.getvalue(), content_type='image/jpeg')
+        db.session.add(large)
+        db.session.flush()
+        db.session.add_all([
+            Item(name='Kept', user_id=auth_user['id'], photo_url=f'/api/photos/{large.id}'),
+            Item(name='Gone', user_id=auth_user['id'], photo_url='/api/photos/00000000-0000-0000-0000-000000000000'),
+            DefaultItemTemplate(name='Lost default', photo_url='/static/uploads/items/lost.jpg'),
+        ])
+        db.session.commit()
+        large_id = large.id
+
+    runner = app.test_cli_runner()
+    result = runner.invoke(args=['normalize-photos'])
+    assert result.exit_code == 0
+    assert 'Normalized 1 photo(s)' in result.output
+    with app.app_context():
+        photo = db.session.get(ItemPhoto, large_id)
+        assert Image.open(io.BytesIO(photo.content)).size == (1280, 640)
+        assert photo.thumbnail
+    assert 'Normalized 0 photo(s)' in runner.invoke(args=['normalize-photos']).output
+
+    audit = runner.invoke(args=['audit-photos'])
+    assert audit.exit_code == 0
+    assert 'Default item' in audit.output and 'Lost default: /static/uploads/items/lost.jpg' in audit.output
+    assert 'Gone: /api/photos/00000000-0000-0000-0000-000000000000' in audit.output
+    assert 'Kept' not in audit.output
+    assert '2 photo reference(s) missing out of 3.' in audit.output
+
+
+def test_admin_dashboard_flags_default_items_with_missing_photos(admin_client, app):
+    with app.app_context():
+        template = DefaultItemTemplate(name='Lost avocado', photo_url='/static/uploads/items/lost-avocado.jpg')
+        db.session.add(template)
+        db.session.commit()
+        template_id = template.id
+
+    response = admin_client.get('/admin')
+
+    assert response.status_code == 200
+    assert b'1 default item needs a photo re-uploaded' in response.data
+    assert f'data-testid="default-item-photo-missing-{template_id}"'.encode() in response.data
 
 
 def test_items_api_returns_meaningful_error_for_oversized_photo(auth_client, auth_user, app):
@@ -2260,7 +2336,7 @@ def test_admin_can_upload_and_replace_default_photo_without_overwriting_item_pho
         replacement_url = db.session.get(DefaultItemTemplate, template_id).photo_url
         assert replacement_url != photo_url
         assert db.session.get(Item, item_id).photo_url == '/static/personal.jpg'
-        assert db.session.get(Item, created.get_json()['id']).photo_url == photo_url
+        assert db.session.get(Item, created.get_json()['id']).photo_url == replacement_url
     assert admin_client.get(replacement_url).data == b'photo-two'
     response = admin_client.post(url, data={'name': 'Admin photo', 'quantity': '2'})
     assert response.status_code == 302
