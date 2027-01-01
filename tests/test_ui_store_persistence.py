@@ -879,6 +879,44 @@ def test_store_filter_shows_active_row_without_trigger_label_duplication(browser
     expect(bread_row).to_be_visible()
 
 
+def test_store_filter_scrolls_on_short_viewport(browser_page, live_server, app, create_user):
+    expect = pytest.importorskip('playwright.sync_api').expect
+    user = create_user('store-filter-scroll@example.com')
+    with app.app_context():
+        db.session.add_all(
+            DefaultStoreTemplate(name=f'Store {index:02d}', sort_order=100 + index)
+            for index in range(20)
+        )
+        db.session.commit()
+
+    page = browser_page
+    page.set_viewport_size({'width': 390, 'height': 360})
+    page.goto(f'{live_server}/login', wait_until='domcontentloaded')
+    page.locator('#email').fill(user['email'])
+    page.locator('#password').fill(user['password'])
+    page.get_by_role('button', name='Sign In').click()
+
+    trigger = page.get_by_test_id('store-filter-trigger')
+    trigger.click()
+    all_stores = page.get_by_test_id('store-filter-all')
+    last_store = page.get_by_role('button', name='Store 19', exact=True)
+    expect(last_store).to_be_attached()
+    expect(all_stores).to_be_in_viewport(ratio=1)
+    expect(last_store).not_to_be_in_viewport()
+
+    all_stores.hover()
+    page.mouse.wheel(0, 1000)
+    expect(last_store).to_be_in_viewport(ratio=1)
+    page.mouse.wheel(0, -1000)
+    expect(all_stores).to_be_in_viewport(ratio=1)
+
+    page.mouse.wheel(0, 1000)
+    expect(last_store).to_be_in_viewport(ratio=1)
+    last_store.click()
+    expect(trigger).to_have_attribute('aria-expanded', 'false')
+    expect(page.get_by_test_id('store-filter-active-name')).to_have_text('Store 19')
+
+
 def test_normal_mode_items_list_is_alphabetical_by_default(browser_page, live_server, seeded_alphabetical_item_order_data):
     page = browser_page
 

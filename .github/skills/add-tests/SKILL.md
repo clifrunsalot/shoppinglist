@@ -1,10 +1,9 @@
 ---
-name: "Add Tests"
+name: add-tests
 description: "Add or extend pytest coverage for a route, model, or workflow in this Flask app"
+disable-model-invocation: true
 argument-hint: "Target area to test, for example: api items, Item model, or grocery UI workflow"
-agent: "agent"
 ---
-
 Use the workspace guidance in [../copilot-instructions.md](../copilot-instructions.md).
 
 Add or extend automated tests for the target described by the slash-command arguments and the current chat context.

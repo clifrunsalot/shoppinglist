@@ -1,10 +1,9 @@
 ---
-name: "Add Migration"
+name: add-migration
 description: "Create a model-backed schema change with an Alembic migration for this Flask app"
+disable-model-invocation: true
 argument-hint: "Describe the schema change, for example: add item notes field"
-agent: "agent"
 ---
-
 Use the workspace guidance in [../copilot-instructions.md](../copilot-instructions.md) and testing guidance in [../instructions/tests.instructions.md](../instructions/tests.instructions.md).
 
 Implement the migration-related change described by the slash-command arguments and the current chat context.

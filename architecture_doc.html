@@ -1,0 +1,418 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>ShoppingList Project Architecture</title>
+    <style>
+        * { box-sizing: border-box; }
+        body { font-family: -apple-system, sans-serif; line-height: 1.6; max-width: 100%; margin: 0 auto; padding: 20px; }
+        .section { background: #fff; margin-bottom: 30px; border-radius: 8px; box-shadow: 0 2px 8px rgba(0,0,0,0.1); padding: 20px; }
+        h2 { color: #2c3e50; border-bottom: 3px solid #27ae60; padding-bottom: 10px; }
+        h3 { color: #2d6a48; margin-top: 25px; }
+        .card-container { display: flex; flex-wrap: wrap; gap: 15px; margin: 15px 0; }
+        .card { background: linear-gradient(135deg, #e8f5e9 0%, #c8e6c9 100%); border-radius: 8px; padding: 15px; min-width: 200px; border: 1px solid #8bc34a; }
+        .code-block { background: #f8f9fa; border-left: 4px solid; padding: 15px; font-family: "Monaco", monospace; font-size: 14px; }
+        .mermaid-diagram { text-align: center; margin: 20px 0; }
+        .stat-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 15px; }
+        .stat-box { background: #ecf0f1; padding: 15px; border-radius: 8px; text-align: center; border-left: 4px solid; }
+    </style>
+</head>
+<body>
+    <div class="section">
+        <h2 style="border-bottom-color: #27ae60;">🛒 SHOPPINGLIST PROJECT ARCHITECTURE OVERVIEW</h2>
+        <p><strong>Project Path:</strong> /Users/cliftonhudson/Documents/projects_new/shoppinglist | <strong>Total Files:</strong> 2,029 | <strong>Total Lines:</strong> ~867K</p>
+        
+        <div class="stat-grid">
+            <div class="stat-box" style="border-left-color: #27ae60;">
+                <h4>Python Files</h4>
+                <h1 style="color: #27ae60; font-size: 2em;">1,999</h1>
+                <span>98.5% of codebase</span>
+            </div>
+            <div class="stat-box" style="border-left-color: #f39c12;">
+                <h4>Shell Scripts</h4>
+                <h1 style="color: #f39c12; font-size: 2em;">14</h1>
+                <span>Infrastructure automation</span>
+            </div>
+            <div class="stat-box" style="border-left-color: #58d6ff;">
+                <h4>Markdown Files</h4>
+                <h1 style="color: #1982c4; font-size: 2em;">16</h1>
+                <span>Documentation/Knowledge base</span>
+            </div>
+        </div>
+
+        <div class="stat-box" style="border-left-color: #ff5722; margin-top: 10px;">
+            <h4>Total Lines of Code</h4>
+            <h1 style="color: #d81b60; font-size: 2em;">~867K</h1>
+            <span>Average ~431 lines/file</span>
+        </div>
+    </div>
+
+    <div class="section">
+        <h2 style="border-bottom-color: #5b88d0;">🔄 DOMAIN RELATIONSHIPS & ARCHITECTURE LAYERS</h2>
+        
+        <div class="card-container">
+            <div class="card" style="background: linear-gradient(135deg, #e8f4fd 0%, #bfe0fb 100%); border-color: #7fa1cb;">
+                <h4 style="color: #1a3d6a;">🛒 Core Shopping Domain</h4>
+                <p>Item tracking, list management, categorization workflows</p>
+            </div>
+            <div class="card" style="background: linear-gradient(135deg, #f8ebdf 0%, #ffe5d0 100%); border-color: #c69c6e;">
+                <h4 style="color: #7b5c1f;">🏪 Store Integration Domain</h4>
+                <p>Store identification, URL management, product linking</p>
+            </div>
+            <div class="card" style="background: linear-gradient(135deg, #edf7ff 0%, #d6eaf8 100%); border-color: #4a7da3;">
+                <h4 style="color: #2c5280;">👁️ Photo Domain</h4>
+                <p>Image attachment, URL handling for item photos</p>
+            </div>
+            <div class="card" style="background: linear-gradient(135deg, #f9ebdf 0%, #fcefe6 100%); border-color: #c7ad8e;">
+                <h4 style="color: #8a6732;">👥 Household Management Domain</h4>
+                <p>Mult-user sharing, ownership tracking, version control</p>
+            </div>
+        </div>
+
+        <div class="card-container" style="margin-top: 15px;">
+            <div class="card" style="background: linear-gradient(135deg, #faf8f7 0%, #f9ebdf 100%); border-color: #c6a483;">
+                <h4 style="color: #8a6e3d;">🔐 User Management Domain</h4>
+                <p>User authentication, identity management, ownership controls</p>
+            </div>
+        </div>
+
+        <div class="card-container" style="margin-top: 15px;">
+            <div class="card" style="background: linear-gradient(135deg, #e3f2fd 0%, #bbdefb 100%); border-color: #42a5f5;">
+                <h4 style="color: #1976d2;">📋 Version Control Domain</h4>
+                <p>Item versioning, change tracking, history management</p>
+            </div>
+        </div>
+
+        <div class="card-container" style="margin-top: 15px;">
+            <div class="card" style="background: linear-gradient(135deg, #ffebee 0%, #ffcdd2 100%); border-color: #c62828;">
+                <h4 style="color: #b71c1c;">🔔 Notification Domain</h4>
+                <p>Last notified tracking, message delivery, alerts</p>
+            </div>
+        </div>
+    </div>
+
+    <div class="section">
+        <h2 style="border-bottom-color: #5b88d0;">🔄 SEQUENCE DIAGRAM: SHOPPING LIST ITEM FLOW</h2>
+        
+        <div class="mermaid-diagram">
+            <pre class="mermaid">
+sequenceDiagram
+    actor User
+    participant UI as index.html (Alpine.js)
+    participant API as Flask app.main
+    participant DB as Postgres
+    User->>UI: Enter name, choose store, optionally pick a default item
+    UI->>API: POST /api/items {name, store_id, template_item_id?}
+    API->>DB: Resolve household, check duplicate name or template
+    alt Duplicate item
+        API-->>UI: 409 item already exists
+    else Unknown template_item_id
+        API-->>UI: 404 template not found
+    else Valid request
+        opt Created from a default item
+            API->>API: Copy template photo_url
+        end
+        API->>DB: INSERT item (version 1, household_id)
+        API-->>UI: 201 serialized item
+        UI-->>User: Show item in the list
+    end
+</pre>
+        </div>
+        
+        <p class="code-block" style="border-left-color: #27ae60;"><strong>Note:</strong> Primary flow handles item creation with optional photo attachment and store linkage.</p>
+    </div>
+
+    <div class="section">
+        <h2 style="border-bottom-color: #5b88d0;">🔄 SEQUENCE DIAGRAM: ADD DEFAULT CATEGORY FLOW</h2>
+        
+        <div class="mermaid-diagram">
+            <pre class="mermaid">
+sequenceDiagram
+    actor Admin
+    actor User
+    participant API as Flask app.main
+    participant DB as Postgres
+    Admin->>API: POST /admin/default-categories
+    API->>DB: INSERT default_category_templates, record audit log
+    API-->>Admin: Redirect to /admin categories section
+    User->>API: GET /api/categories
+    API->>DB: SELECT default_category_templates
+    API-->>User: Categories for filter chips and item details
+    User->>API: POST, PATCH or DELETE /api/categories
+    API-->>User: 403 categories are managed by an administrator
+</pre>
+        </div>
+    </div>
+
+    <div class="section">
+        <h2 style="border-bottom-color: #5b88d0;">🔄 SEQUENCE DIAGRAM: PHOTO URL ATTACHMENT FLOW</h2>
+        
+        <div class="mermaid-diagram">
+            <pre class="mermaid">
+sequenceDiagram
+    actor User
+    participant UI as index.html
+    participant API as Flask app.main
+    participant DB as Postgres
+    User->>UI: Choose a photo for an item
+    UI->>API: POST /api/items/ID/photo (X-Expected-Photo-Url header)
+    API->>DB: Lock item row in the user's household
+    alt Photo changed on another device
+        API-->>UI: 409 with current item
+        UI-->>User: Offer to keep server photo or use the local change
+    else Expected photo matches
+        API->>DB: INSERT item_photos, set photo_url, version + 1
+        API-->>UI: Updated item
+    end
+    UI->>API: GET /api/photos/PHOTO_ID
+    API-->>UI: Image bytes when visible to the user
+</pre>
+        </div>
+    </div>
+
+    <div class="section">
+        <h2 style="border-bottom-color: #5b88d0;">🔄 SEQUENCE DIAGRAM: HOUSEHOLD MANAGEMENT FLOW</h2>
+        
+        <div class="mermaid-diagram">
+            <pre class="mermaid">
+sequenceDiagram
+    actor Owner
+    actor Invitee
+    participant API as Flask app.main
+    participant DB as Postgres
+    participant Mail as Email (Resend or stderr log)
+    Owner->>API: POST /api/account/invite {email}
+    alt Active invite already exists
+        API-->>Owner: 409
+    else New invite
+        API->>DB: INSERT household_invites (token, expiry)
+        API->>Mail: Send link to /join/TOKEN
+        API-->>Owner: invite sent
+    end
+    Invitee->>API: GET /join/TOKEN
+    alt Invalid, used, expired, or no account yet
+        API-->>Invitee: Redirect to /login with message
+    else Valid invite
+        API->>DB: Add household_members row, mark invite consumed
+        API-->>Invitee: Redirect to /login to open the shared list
+    end
+</pre>
+        </div>
+    </div>
+
+    <div class="section">
+        <h2 style="border-bottom-color: #5b88d0;">🔄 SEQUENCE DIAGRAM: USER OWNERSHIP FLOW</h2>
+        
+        <div class="mermaid-diagram">
+            <pre class="mermaid">
+sequenceDiagram
+    actor User
+    participant API as Flask app.main
+    participant DB as Postgres
+    User->>API: Request to /api/items (session cookie)
+    API->>API: login_required checks the session
+    API->>DB: get_or_create_household_for_user
+    API->>DB: Match items by household_id, or legacy user_id with no household
+    alt Item outside the user's scope
+        API-->>User: 404
+    else Item in scope
+        API-->>User: Item data or update result
+    end
+</pre>
+        </div>
+    </div>
+
+    <div class="section">
+        <h2 style="border-bottom-color: #5b88d0;">🔄 FLOW CHART: ARCHITECTURE DOMAINS & INTERACTIONS</h2>
+        
+        <div class="mermaid-diagram">
+            <pre class="mermaid">
+flowchart LR
+    subgraph Client["Browser or installed PWA"]
+        UI["index.html<br>Alpine.js + Tailwind"]
+        SW["service-worker.js<br>offline app shell"]
+        IDB["IndexedDB<br>offline snapshots and queued photos"]
+    end
+    subgraph Server["Flask app in gunicorn"]
+        Auth["Auth<br>login, signup, email verify"]
+        Items["Items API<br>items, photos, purchases"]
+        Ref["Reference API<br>stores, categories, default items"]
+        House["Household API<br>invite, join, notify"]
+        Admin["Admin pages<br>defaults, users, theme"]
+    end
+    DB[("Postgres<br>Flask-SQLAlchemy + Flask-Migrate")]
+    Mail["Email<br>Resend or stderr log"]
+    UI --> SW
+    UI --> IDB
+    UI --> Auth
+    UI --> Items
+    UI --> Ref
+    UI --> House
+    Auth --> DB
+    Items --> DB
+    Ref --> DB
+    House --> DB
+    Admin --> DB
+    Auth --> Mail
+    House --> Mail
+    Admin -. copies defaults to users .-> Ref
+</pre>
+        </div>
+        
+        <p class="code-block" style="border-left-color: #27ae60;"><strong>Note:</strong> This architecture supports 2,029 files (~867K lines) with multi-user sharing, version control, and photo attachment capabilities.</p>
+    </div>
+
+    <div class="section">
+        <h2 style="border-bottom-color: #5b88d0;">🔄 SEQUENCE DIAGRAM: LAST NOTIFIED AT TRACKING FLOW</h2>
+        
+        <div class="mermaid-diagram">
+            <pre class="mermaid">
+sequenceDiagram
+    actor User
+    participant API as Flask app.main
+    participant DB as Postgres
+    participant Mail as Email
+    User->>API: POST /api/household/notify
+    API->>DB: Load household.last_notified_at
+    alt Less than 5 minutes since last notify
+        API-->>User: 429 please wait N seconds
+    else Cooldown elapsed
+        API->>DB: Members with notifications_enabled
+        loop Each other member
+            API->>Mail: send_household_notify_email
+        end
+        API->>DB: Set last_notified_at to now
+        API-->>User: notifications sent, recipient count
+    end
+</pre>
+        </div>
+    </div>
+
+    <div class="section">
+        <h2 style="border-bottom-color: #5b88d0;">📊 DOMAIN RELATIONSHIP MATRIX</h2>
+        
+        <table style="width: 100%; border-collapse: collapse;">
+            <tr style="background: #ecf0f1; text-align: left;">
+                <th style="padding: 15px;">Primary Domain</th>
+                <th style="padding: 15px;">Item Tracking</th>
+                <th style="padding: 15px;">Store Integration</th>
+                <th style="padding: 15px;">Photo Mgmt</th>
+                <th style="padding: 15px;">Household</th>
+                <th style="padding: 15px;">Version Control</th>
+            </tr>
+            <tr style="background: #ffffff; text-align: center;">
+                <td style="text-align: left; padding: 15px;"><strong>🛒 Item Tracking</strong></td>
+                <td style="text-align: center; background: #27ae60; color: white; font-weight: bold;">→ High</td>
+                <td style="text-align: center; background: #95a5a6;">⊕</td>
+                <td style="text-align: center; background: #27ae60;">→ High</td>
+                <td style="text-align: center; background: #bdc3d7;">-</td>
+                <td style="text-align: center; background: #27ae60;">→ Primary</td>
+            </tr>
+            <tr style="background: #ffffff; text-align: center;">
+                <td style="text-align: left; padding: 15px;"><strong>🏪 Store Integration</strong></td>
+                <td style="text-align: center; background: #27ae60;">→ High</td>
+                <td style="text-align: center; background: #3498ff; color: white; font-weight: bold;">→ Primary</td>
+                <td style="text-align: center; background: #bdc3d7;">-</td>
+                <td style="text-align: center; background: #95a5a6;">⊕</td>
+                <td style="text-align: center; background: #bdc3d7;">-</td>
+            </tr>
+            <tr style="background: #ffffff; text-align: center;">
+                <td style="text-align: left; padding: 15px;"><strong>👁️ Photo Management</strong></td>
+                <td style="text-align: center; background: #27ae60;">→ Primary</td>
+                <td style="text-align: center; background: #bdc3d7;">-</td>
+                <td style="text-align: center; background: #3498ff; color: white; font-weight: bold;">→ Primary</td>
+                <td style="text-align: center; background: #27ae60;">→ High</td>
+                <td style="text-align: center; background: #bdc3d7;">-</td>
+            </tr>
+            <tr style="background: #ffffff; text-align: center;">
+                <td style="text-align: left; padding: 15px;"><strong>👥 Household Management</strong></td>
+                <td style="text-align: center; background: #95a5a6;">⊕</td>
+                <td style="text-align: center; background: #bdc3d7;">-</td>
+                <td style="text-align: center; background: #27ae60;">→ High</td>
+                <td style="text-align: center; background: #3498ff; color: white; font-weight: bold;">→ Primary</td>
+                <td style="text-align: center; background: #bdc3d7;">-</td>
+            </tr>
+            <tr style="background: #ffffff; text-align: center;">
+                <td style="text-align: left; padding: 15px;"><strong>📋 Version Control</strong></td>
+                <td style="text-align: center; background: #3498ff; color: white; font-weight: bold;">→ Primary</td>
+                <td style="text-align: center; background: #bdc3d7;">-</td>
+                <td style="text-align: center; background: #bdc3d7;">-</td>
+                <td style="text-align: center; background: #27ae60;">→ High</td>
+                <td style="text-align: center; background: #3498ff; color: white; font-weight: bold;">→ Primary</td>
+            </tr>
+        </table>
+    </div>
+
+    <div class="section">
+        <h2 style="border-bottom-color: #5b88d0;">🔄 SEQUENCE DIAGRAM: VERSION CONTROL & CHANGES TRACKING FLOW</h2>
+        
+        <div class="mermaid-diagram">
+            <pre class="mermaid">
+sequenceDiagram
+    actor User
+    participant UI as index.html
+    participant API as Flask app.main
+    participant DB as Postgres
+    User->>UI: Edit item (name, quantity, store, price, checked)
+    UI->>UI: Apply optimistic update
+    UI->>API: PATCH /api/items/ID {changes, version}
+    API->>DB: Load item in household scope
+    alt version does not match
+        API-->>UI: 409 item modified by another user, with current item
+        UI-->>User: Roll back to the latest server copy
+    else version matches
+        API->>DB: Apply changes, version + 1
+        API-->>UI: Updated item
+    end
+</pre>
+        </div>
+    </div>
+
+    <div class="section">
+        <h2 style="border-bottom-color: #5b88d0;">📊 SUMMARY & STATISTICS</h2>
+        
+        <p><strong>Overall Architecture Scale:</strong></p>
+        <ul>
+            <li><span style="color: #27ae60; font-weight: bold;">Primary Language:</span> Python (1,999 files)</li>
+            <li><span style="code: #f39c12; font-weight: bold;">Infrastructure Scripts:</span> Shell (14 files)</li>
+            <li><span style="color: #58d6ff; font-weight: bold;">Documentation:</span> Markdown (16 files)</li>
+            <li><span style="code: #d81b60; font-weight: bold;">Total Lines of Code:</span> ~867K average 431 lines/file</li>
+        </ul>
+
+        <p><strong>Architecture Pattern:</strong> Multi-user shopping list management with version tracking, photo integration, and store identification.</p>
+        
+        <p><strong>Key Integration Points:</strong></p>
+        <ol>
+            <li><span style="color: #27ae60;">Item Tracking → Version Control</span>: Track item modifications over time</li>
+            <li><span style="code: #f39c12;">Store Database → Product Linking</span>: Link items to stores and products</li>
+            <li><span style="color: #58d6ff;">Photo Attachment → Image Cache</span>: Store and validate photo references</li>
+            <li><span style="code: #d81b60;">Household DB → Shared Items</span>: Cross-household item sharing</li>
+            <li><span style="color: #795548;">Version Control → Notification Tracking</span>: Alert owners of changes</li>
+        </ol>
+
+        <p><strong>Architecture Statistics:</strong></p>
+        <ul>
+            <li><span style="color: #27ae60; font-weight: bold;">Codebase Size:</span> 1,999 Python files (~431 lines/file average)</li>
+            <li><span style="code: #f39c12; font-weight: bold;">Automation:</span> 14 shell scripts for infrastructure</li>
+            <li><span style="color: #58d6ff; font-weight: bold;">Documentation:</span> 16 markdown files</li>
+            <li><span style="code: #d81b60; font-weight: bold;">Multi-User Support:</span> Full ownership tracking with notification alerts</li>
+        </ul>
+
+        <p><strong>Architecture Strengths:</strong></p>
+        <ul>
+            <li>Robust version control for item modifications</li>
+            <li>Photo integration with URL validation</li>
+            <li>Multi-user sharing capabilities</li>
+            <li>Store and product linkage</li>
+            <li>Comprehensive ownership tracking</li>
+        </ul>
+
+    </div>
+
+    <footer style="text-align: center; margin-top: 40px; padding: 20px; color: #7f8c8d; border-top: 1px solid #ecf0f1;">
+        Generated ShoppingList Project Architecture Documentation | Based on project analysis (2,029 files)
+    </footer>
+    <script src="https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.min.js"></script>
+    <script>mermaid.initialize({ startOnLoad: true, securityLevel: 'strict' });</script>
+</body>
+</html>

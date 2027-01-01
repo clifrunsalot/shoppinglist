@@ -1,10 +1,9 @@
 ---
-name: "Auth Change"
+name: auth-change
 description: "Change login, logout, session, unauthorized response, or user-ownership behavior in this Flask app"
+disable-model-invocation: true
 argument-hint: "Describe the auth change, for example: add remember-me test coverage or tighten next redirect handling"
-agent: "agent"
 ---
-
 Use the workspace guidance in [../copilot-instructions.md](../copilot-instructions.md) and testing guidance in [../instructions/tests.instructions.md](../instructions/tests.instructions.md).
 
 Implement the authentication or authorization change described by the slash-command arguments and the current chat context.
