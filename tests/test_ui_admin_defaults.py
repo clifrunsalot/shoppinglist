@@ -473,3 +473,65 @@ def test_admin_default_items_use_desktop_panel_on_laptop_width(browser_page, liv
     expect(desktop_panel.get_by_text('Bananas')).to_be_visible()
     expect(desktop_panel.locator('input[name="name"]')).to_have_value('Bananas')
     expect(mobile_panel).to_be_hidden()
+
+
+def test_admin_mobile_section_nav_jumps_below_sticky_bar_and_tracks_section(browser_page, live_server, seeded_admin_default_item_browser_data):
+    sync_api = pytest.importorskip('playwright.sync_api')
+    expect = sync_api.expect
+    page = browser_page
+
+    page.set_viewport_size({'width': 390, 'height': 844})
+    login(page, live_server, seeded_admin_default_item_browser_data['admin']['email'], seeded_admin_default_item_browser_data['admin']['password'])
+    page.goto(f'{live_server}/admin', wait_until='domcontentloaded')
+
+    nav = page.get_by_test_id('admin-section-nav-mobile')
+    back_to_top = page.get_by_test_id('admin-back-to-top')
+    expect(nav).to_be_visible()
+    assert page.evaluate('() => document.documentElement.scrollWidth <= window.innerWidth')
+    expect(page.get_by_test_id('admin-section-nav-desktop')).to_be_hidden()
+    expect(nav.locator('[data-admin-nav-link="pending-approvals"]')).to_have_attribute('aria-current', 'true')
+    expect(back_to_top).to_be_hidden()
+
+    categories_link = nav.locator('[data-admin-nav-link="default-categories"]')
+    categories_link.click()
+    expect(categories_link).to_have_attribute('aria-current', 'true')
+    page.wait_for_function(
+        """() => {
+            const bar = document.querySelector('[data-testid="admin-section-nav-mobile"]').getBoundingClientRect();
+            const top = document.getElementById('default-categories').getBoundingClientRect().top;
+            return top >= bar.bottom && top <= bar.bottom + 40;
+        }"""
+    )
+    expect(nav).to_be_in_viewport()
+    expect(back_to_top).to_be_visible()
+
+    theme_link = nav.locator('[data-admin-nav-link="default-theme"]')
+    theme_link.click()
+    expect(theme_link).to_have_attribute('aria-current', 'true')
+    expect(page.locator('#default-theme h2')).to_be_in_viewport()
+
+    back_to_top.click()
+    page.wait_for_function('() => window.scrollY === 0')
+    expect(nav.locator('[data-admin-nav-link="pending-approvals"]')).to_have_attribute('aria-current', 'true')
+    expect(back_to_top).to_be_hidden()
+
+
+def test_admin_desktop_section_nav_stays_visible_and_tracks_section(browser_page, live_server, seeded_admin_default_item_browser_data):
+    sync_api = pytest.importorskip('playwright.sync_api')
+    expect = sync_api.expect
+    page = browser_page
+
+    page.set_viewport_size({'width': 1200, 'height': 900})
+    login(page, live_server, seeded_admin_default_item_browser_data['admin']['email'], seeded_admin_default_item_browser_data['admin']['password'])
+    page.goto(f'{live_server}/admin', wait_until='domcontentloaded')
+
+    nav = page.get_by_test_id('admin-section-nav-desktop')
+    expect(nav).to_be_visible()
+    expect(page.get_by_test_id('admin-section-nav-mobile')).to_be_hidden()
+    expect(nav.locator('[data-admin-nav-link="pending-approvals"]')).to_have_attribute('aria-current', 'true')
+
+    items_link = nav.locator('[data-admin-nav-link="default-items"]')
+    items_link.click()
+    expect(items_link).to_have_attribute('aria-current', 'true')
+    expect(page.locator('#default-items h2')).to_be_in_viewport()
+    expect(nav).to_be_in_viewport()

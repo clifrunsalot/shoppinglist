@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" class="motion-safe:scroll-smooth">
 
 <head>
   <meta charset="utf-8" />
@@ -49,15 +49,37 @@
     {% endif %}
     {% endwith %}
 
-    <section class="grid gap-6 lg:grid-cols-[1.2fr_0.8fr]">
+    {% set admin_nav_sections = [
+      ('pending-approvals', 'Pending Approvals', pending_users|length),
+      ('users', 'Users', users|length),
+      ('default-stores', 'Default Stores', default_stores|length),
+      ('default-categories', 'Default Categories', default_categories|length),
+      ('default-items', 'Default Grocery List', default_items|length),
+      ('default-theme', 'Default Theme', none),
+    ] %}
+
+    <nav aria-label="Admin sections" data-testid="admin-section-nav-mobile" data-admin-nav class="sticky top-0 z-40 -mx-4 mb-6 border-b border-slate-200 bg-slate-100/95 px-4 pb-2 pt-[max(0.5rem,env(safe-area-inset-top))] backdrop-blur sm:-mx-6 sm:px-6 lg:hidden">
+      <ul data-admin-nav-list class="flex gap-2 overflow-x-auto">
+        {% for section_id, label, count in admin_nav_sections %}
+        <li class="shrink-0">
+          <a href="#{{ section_id }}" data-admin-nav-link="{{ section_id }}" class="inline-flex items-center gap-2 whitespace-nowrap rounded-full border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 transition hover:bg-slate-50 aria-[current=true]:border-slate-950 aria-[current=true]:bg-slate-950 aria-[current=true]:text-white">
+            {{ label|replace('Default ', '') }}
+            {% if count is not none %}<span class="rounded-full px-1.5 text-[11px] {% if section_id == 'pending-approvals' and count %}bg-amber-100 text-amber-800{% else %}bg-slate-100 text-slate-600{% endif %}">{{ count }}</span>{% endif %}
+          </a>
+        </li>
+        {% endfor %}
+      </ul>
+    </nav>
+
+    <section class="grid grid-cols-[minmax(0,1fr)] gap-6 lg:grid-cols-[minmax(0,1.2fr)_minmax(0,0.8fr)]">
       <div class="space-y-6">
-        <section id="pending-approvals" class="rounded-[2rem] border border-white/70 bg-white/90 p-6 shadow-[0_30px_80px_-45px_rgba(15,23,42,0.25)] scroll-mt-6">
+        <section id="pending-approvals" class="rounded-[2rem] border border-white/70 bg-white/90 p-6 shadow-[0_30px_80px_-45px_rgba(15,23,42,0.25)] scroll-mt-20 lg:scroll-mt-6">
           <div class="flex items-center justify-between gap-4">
             <div>
               <h2 class="text-xl font-bold text-slate-950">Pending Approvals</h2>
               <p class="mt-1 text-sm text-slate-500">Approve verified accounts. The user will receive a temporary password by email.</p>
             </div>
-            <div class="rounded-full bg-slate-100 px-3 py-1 text-sm font-semibold text-slate-700">{{ pending_users|length }} pending</div>
+            <div class="shrink-0 whitespace-nowrap rounded-full bg-slate-100 px-3 py-1 text-sm font-semibold text-slate-700">{{ pending_users|length }} pending</div>
           </div>
 
           <div class="mt-5 space-y-3">
@@ -78,7 +100,7 @@
           </div>
         </section>
 
-        <section id="users" data-users-section data-reset-password-action-template="{{ url_for('admin_reset_user_password', user_id=0)|replace('/0/reset-password', '/__USER_ID__/reset-password') }}" data-activate-action-template="{{ url_for('admin_activate_user', user_id=0)|replace('/0/activate', '/__USER_ID__/activate') }}" data-deactivate-action-template="{{ url_for('admin_deactivate_user', user_id=0)|replace('/0/deactivate', '/__USER_ID__/deactivate') }}" data-toggle-admin-action-template="{{ url_for('admin_toggle_admin', user_id=0)|replace('/0/admin', '/__USER_ID__/admin') }}" data-delete-action-template="{{ url_for('admin_delete_user', user_id=0)|replace('/0/delete', '/__USER_ID__/delete') }}" class="rounded-[2rem] border border-white/70 bg-white/90 p-6 shadow-[0_30px_80px_-45px_rgba(15,23,42,0.25)] scroll-mt-6">
+        <section id="users" data-users-section data-reset-password-action-template="{{ url_for('admin_reset_user_password', user_id=0)|replace('/0/reset-password', '/__USER_ID__/reset-password') }}" data-activate-action-template="{{ url_for('admin_activate_user', user_id=0)|replace('/0/activate', '/__USER_ID__/activate') }}" data-deactivate-action-template="{{ url_for('admin_deactivate_user', user_id=0)|replace('/0/deactivate', '/__USER_ID__/deactivate') }}" data-toggle-admin-action-template="{{ url_for('admin_toggle_admin', user_id=0)|replace('/0/admin', '/__USER_ID__/admin') }}" data-delete-action-template="{{ url_for('admin_delete_user', user_id=0)|replace('/0/delete', '/__USER_ID__/delete') }}" class="rounded-[2rem] border border-white/70 bg-white/90 p-6 shadow-[0_30px_80px_-45px_rgba(15,23,42,0.25)] scroll-mt-20 lg:scroll-mt-6">
           <div>
             <h2 class="text-xl font-bold text-slate-950">Users</h2>
             <p class="mt-1 text-sm text-slate-500">Compact rows keep the user list easier to scan. Open one shared action panel at a time instead of repeating every control on every row.</p>
@@ -218,7 +240,7 @@
           </div>
         </section>
 
-        <section id="default-stores" data-default-stores-section data-update-action-template="{{ url_for('admin_update_default_store', store_id=0)|replace('/0/update', '/__STORE_ID__/update') }}" data-delete-action-template="{{ url_for('admin_delete_default_store', store_id=0)|replace('/0/delete', '/__STORE_ID__/delete') }}" class="rounded-[2rem] border border-white/70 bg-white/90 p-6 shadow-[0_30px_80px_-45px_rgba(15,23,42,0.25)] scroll-mt-6">
+        <section id="default-stores" data-default-stores-section data-update-action-template="{{ url_for('admin_update_default_store', store_id=0)|replace('/0/update', '/__STORE_ID__/update') }}" data-delete-action-template="{{ url_for('admin_delete_default_store', store_id=0)|replace('/0/delete', '/__STORE_ID__/delete') }}" class="rounded-[2rem] border border-white/70 bg-white/90 p-6 shadow-[0_30px_80px_-45px_rgba(15,23,42,0.25)] scroll-mt-20 lg:scroll-mt-6">
           <div>
             <h2 class="text-xl font-bold text-slate-950">Default Stores</h2>
             <p class="mt-1 text-sm text-slate-500">Compact rows keep the store list scannable. Edit one selected store at a time instead of expanding every row.</p>
@@ -317,7 +339,7 @@
           </div>
         </section>
 
-        <section id="default-categories" data-default-categories-section data-update-action-template="{{ url_for('admin_update_default_category', category_id=0)|replace('/0/update', '/__CATEGORY_ID__/update') }}" data-delete-action-template="{{ url_for('admin_delete_default_category', category_id=0)|replace('/0/delete', '/__CATEGORY_ID__/delete') }}" class="rounded-[2rem] border border-white/70 bg-white/90 p-6 shadow-[0_30px_80px_-45px_rgba(15,23,42,0.25)] scroll-mt-6">
+        <section id="default-categories" data-default-categories-section data-update-action-template="{{ url_for('admin_update_default_category', category_id=0)|replace('/0/update', '/__CATEGORY_ID__/update') }}" data-delete-action-template="{{ url_for('admin_delete_default_category', category_id=0)|replace('/0/delete', '/__CATEGORY_ID__/delete') }}" class="rounded-[2rem] border border-white/70 bg-white/90 p-6 shadow-[0_30px_80px_-45px_rgba(15,23,42,0.25)] scroll-mt-20 lg:scroll-mt-6">
           <div>
             <h2 class="text-xl font-bold text-slate-950">Default Categories</h2>
             <p class="mt-1 text-sm text-slate-500">Compact rows keep categories easy to scan. Edit one selected category at a time instead of expanding every row.</p>
@@ -412,7 +434,7 @@
           </div>
         </section>
 
-        <section id="default-items" data-default-items-section data-update-action-template="{{ url_for('admin_update_default_item', item_id=0)|replace('/0/update', '/__ITEM_ID__/update') }}" data-delete-action-template="{{ url_for('admin_delete_default_item', item_id=0)|replace('/0/delete', '/__ITEM_ID__/delete') }}" class="rounded-[2rem] border border-white/70 bg-white/90 p-6 shadow-[0_30px_80px_-45px_rgba(15,23,42,0.25)] scroll-mt-6">
+        <section id="default-items" data-default-items-section data-update-action-template="{{ url_for('admin_update_default_item', item_id=0)|replace('/0/update', '/__ITEM_ID__/update') }}" data-delete-action-template="{{ url_for('admin_delete_default_item', item_id=0)|replace('/0/delete', '/__ITEM_ID__/delete') }}" class="rounded-[2rem] border border-white/70 bg-white/90 p-6 shadow-[0_30px_80px_-45px_rgba(15,23,42,0.25)] scroll-mt-20 lg:scroll-mt-6">
           <div>
             <h2 class="text-xl font-bold text-slate-950">Default Grocery List</h2>
             <p class="mt-1 text-sm text-slate-500">Mobile-first editing keeps the list compact, opens a focused item sheet when needed, and supports bulk delete without forcing admins to scroll through dozens of inline forms.</p>
@@ -651,7 +673,7 @@
       </div>
 
       <div class="space-y-6">
-        <section class="rounded-[2rem] border border-white/70 bg-white/90 p-6 shadow-[0_30px_80px_-45px_rgba(15,23,42,0.25)]">
+        <section id="default-theme" class="rounded-[2rem] border border-white/70 bg-white/90 p-6 shadow-[0_30px_80px_-45px_rgba(15,23,42,0.25)] scroll-mt-20 lg:scroll-mt-6">
           <div>
             <h2 class="text-xl font-bold text-slate-950">Default Theme</h2>
             <p class="mt-1 text-sm text-slate-500">This theme is used for new users until they choose their own preference.</p>
@@ -665,9 +687,24 @@
             <button type="submit" class="w-full rounded-2xl bg-slate-950 px-4 py-3 text-sm font-semibold uppercase tracking-[0.2em] text-white transition hover:bg-slate-800">Save Default Theme</button>
           </form>
         </section>
+
+        <nav aria-label="Admin sections" data-testid="admin-section-nav-desktop" data-admin-nav class="hidden rounded-[2rem] border border-white/70 bg-white/90 p-6 shadow-[0_30px_80px_-45px_rgba(15,23,42,0.25)] lg:sticky lg:top-6 lg:block">
+          <h2 class="text-xs font-semibold uppercase tracking-[0.28em] text-slate-500">On This Page</h2>
+          <ul class="mt-3 space-y-1">
+            {% for section_id, label, count in admin_nav_sections %}
+            <li>
+              <a href="#{{ section_id }}" data-admin-nav-link="{{ section_id }}" class="flex items-center justify-between gap-3 rounded-2xl px-3 py-2 text-sm font-semibold text-slate-600 transition hover:bg-slate-100 hover:text-slate-950 aria-[current=true]:bg-slate-950 aria-[current=true]:text-white">
+                <span>{{ label }}</span>
+                {% if count is not none %}<span class="rounded-full px-2 py-0.5 text-xs {% if section_id == 'pending-approvals' and count %}bg-amber-100 text-amber-800{% else %}bg-slate-100 text-slate-600{% endif %}">{{ count }}</span>{% endif %}
+              </a>
+            </li>
+            {% endfor %}
+          </ul>
+        </nav>
       </div>
     </section>
   </main>
+  <a href="#top" data-testid="admin-back-to-top" data-admin-back-to-top class="fixed bottom-[calc(1rem+env(safe-area-inset-bottom))] right-4 z-40 hidden rounded-full bg-slate-950 px-4 py-2 text-xs font-semibold uppercase tracking-[0.2em] text-white shadow-lg transition hover:bg-slate-800">Back to top</a>
   <script nonce="{{ csp_nonce }}">
     const adminScrollStorageKey = 'shoppinglist-admin-scroll-target';
     const logoutForm = document.querySelector('[data-logout-form]');
@@ -691,7 +728,7 @@
       }
 
       window.requestAnimationFrame(() => {
-        target.scrollIntoView({ block: 'start' });
+        target.scrollIntoView({ block: 'start', behavior: 'instant' });
         if (window.location.hash !== `#${savedTarget}`) {
           window.history.replaceState(null, '', `#${savedTarget}`);
         }
@@ -727,6 +764,77 @@
     });
 
     restoreAdminScrollPosition();
+
+    function setupAdminSectionNav() {
+      const navLinks = Array.from(document.querySelectorAll('[data-admin-nav-link]'));
+      const mobileNav = document.querySelector('[data-testid="admin-section-nav-mobile"]');
+      const mobileNavList = mobileNav?.querySelector('[data-admin-nav-list]');
+      const backToTop = document.querySelector('[data-admin-back-to-top]');
+      const sections = [...new Set(navLinks.map((link) => link.getAttribute('data-admin-nav-link')))]
+        .map((id) => document.getElementById(id))
+        .filter(Boolean);
+      if (!sections.length) {
+        return;
+      }
+      let activeId = null;
+      let frameRequested = false;
+
+      function findActiveSectionId() {
+        const scrollMargin = parseFloat(window.getComputedStyle(sections[0]).scrollMarginTop) || 0;
+        const threshold = scrollMargin + 32;
+        // Ties (e.g. the two grid columns on desktop) favor the section listed first in the nav.
+        const positioned = sections
+          .map((section, index) => ({ id: section.id, index, top: Math.round(section.getBoundingClientRect().top) }))
+          .sort((a, b) => a.top - b.top || b.index - a.index);
+        const atBottom = window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 2;
+        if (atBottom && window.scrollY > 0) {
+          return positioned[positioned.length - 1]?.id ?? null;
+        }
+        const passed = positioned.filter((entry) => entry.top <= threshold);
+        return passed.length ? passed[passed.length - 1].id : (sections[0]?.id ?? null);
+      }
+
+      function update() {
+        frameRequested = false;
+        backToTop?.classList.toggle('hidden', window.scrollY < window.innerHeight);
+
+        const nextId = findActiveSectionId();
+        if (nextId === activeId) {
+          return;
+        }
+        activeId = nextId;
+        navLinks.forEach((link) => {
+          if (link.getAttribute('data-admin-nav-link') === activeId) {
+            link.setAttribute('aria-current', 'true');
+          } else {
+            link.removeAttribute('aria-current');
+          }
+        });
+
+        // Keep the active chip visible without scrolling the page itself.
+        const activeChip = mobileNavList?.querySelector(`[data-admin-nav-link="${activeId}"]`);
+        if (mobileNavList && activeChip && mobileNav.offsetParent !== null) {
+          const chipItem = activeChip.parentElement;
+          const left = chipItem.offsetLeft - mobileNavList.offsetLeft;
+          if (left < mobileNavList.scrollLeft || left + chipItem.offsetWidth > mobileNavList.scrollLeft + mobileNavList.clientWidth) {
+            mobileNavList.scrollLeft = left - 16;
+          }
+        }
+      }
+
+      function requestUpdate() {
+        if (!frameRequested) {
+          frameRequested = true;
+          window.requestAnimationFrame(update);
+        }
+      }
+
+      window.addEventListener('scroll', requestUpdate, { passive: true });
+      window.addEventListener('resize', requestUpdate);
+      update();
+    }
+
+    setupAdminSectionNav();
 
     document.querySelectorAll('[data-confirm-message]').forEach((button) => {
       button.addEventListener('click', (event) => {
@@ -1743,7 +1851,7 @@
         button.addEventListener('click', () => {
           const itemId = button.getAttribute('data-item-id') || '';
           setSelectedItem(itemId, { openMobile: !isDesktop() });
-          defaultItemRows.find((row) => row.getAttribute('data-item-id') === itemId)?.scrollIntoView({ block: 'center' });
+          defaultItemRows.find((row) => row.getAttribute('data-item-id') === itemId)?.scrollIntoView({ block: 'center', behavior: 'instant' });
         });
       });
 
